@@ -432,6 +432,66 @@
     }
   }
 
+  // --- Sync pane position (other panes on the same note jump to the focused one) ---
+  {
+    const ws = app.workspace;
+    const path = "Sync Pane Test.md";
+    const body = Array.from({ length: 12000 }, (_, i) => `Line ${i + 1} of the sync pane test.`).join("\n");
+    const old = app.vault.getAbstractFileByPath(path);
+    if (old) await app.vault.delete(old);
+    const sf = await app.vault.create(path, body);
+    const p1 = ws.getLeaf("split");
+    const p2 = ws.createLeafBySplit(p1);
+    const p3 = ws.createLeafBySplit(p2, "horizontal");
+    const other = ws.createLeafBySplit(p3); // a different note: must not move
+    const panes = [p1, p2, p3, other];
+    const near = (a, b) => Math.abs(a - b) < 1.5;
+    try {
+      await p1.openFile(sf, { state: { mode: "source" } });
+      await p2.openFile(sf, { state: { mode: "source" } });
+      await p3.openFile(sf, { state: { mode: "preview" } });
+      await other.openFile(f, { state: { mode: "source" } });
+      await wait(500);
+      p1.view.setEphemeralState({ scroll: 4, cursor: { from: { line: 5, ch: 2 }, to: { line: 5, ch: 2 } } });
+      p2.view.setEphemeralState({ scroll: 999, cursor: { from: { line: 1000, ch: 0 }, to: { line: 1000, ch: 0 } } });
+      p3.view.setEphemeralState({ scroll: 9999 });
+      await wait(500);
+      const otherBefore = other.view.getEphemeralState();
+      // Focus pane 2 (line ~1000) and sync: panes 1 and 3 jump there.
+      ws.setActiveLeaf(p2, { focus: true });
+      await wait(200);
+      const src = p2.view.getEphemeralState();
+      ok(app.commands.executeCommandById("arvnfig:sync-pane-position"), "sync panes: command runs");
+      await wait(800);
+      const s1 = p1.view.getEphemeralState(), s3 = p3.view.getEphemeralState();
+      ok(near(s1.scroll, src.scroll), `sync panes: edit pane scrolled to source (${s1.scroll} vs ${src.scroll})`);
+      ok(s1.cursor && s1.cursor.from.line === src.cursor.from.line, `sync panes: edit pane cursor moved (${JSON.stringify(s1.cursor)})`);
+      ok(near(s3.scroll, src.scroll), `sync panes: reading pane scrolled to source (${s3.scroll} vs ${src.scroll})`);
+      ok(near(p2.view.getEphemeralState().scroll, src.scroll), "sync panes: source pane unchanged");
+      ok(ws.getMostRecentLeaf(ws.rootSplit) === p2, "sync panes: source pane stays focused");
+      ok(near(other.view.getEphemeralState().scroll ?? 0, otherBefore.scroll ?? 0), "sync panes: pane on another note untouched");
+      // Focus the reading pane after moving it to the end: sync works from reading view too.
+      p3.view.setEphemeralState({ scroll: 11500 });
+      await wait(400);
+      ws.setActiveLeaf(p3, { focus: true });
+      await wait(200);
+      const src3 = p3.view.getEphemeralState();
+      app.commands.executeCommandById("arvnfig:sync-pane-position");
+      await wait(800);
+      ok(near(p1.view.getEphemeralState().scroll, src3.scroll) && near(p2.view.getEphemeralState().scroll, src3.scroll),
+        `sync panes: from reading view (${p1.view.getEphemeralState().scroll}, ${p2.view.getEphemeralState().scroll} vs ${src3.scroll})`);
+      // Only one pane on the note: the command is unavailable.
+      p2.detach(); p3.detach();
+      ws.setActiveLeaf(p1, { focus: true });
+      await wait(200);
+      ok(!app.commands.findCommand("arvnfig:sync-pane-position").checkCallback(true), "sync panes: unavailable with one pane on the note");
+    } finally {
+      for (const l of panes) if (l.parent) l.detach();
+      await app.vault.delete(sf);
+      if (leaf.parent) ws.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
   } catch (e) { out.push("ERROR " + e.message + " | doc=" + JSON.stringify(cm.state.doc.toString())); }
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, savedSettings);
   await closeModals();
