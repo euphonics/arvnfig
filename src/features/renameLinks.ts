@@ -5,7 +5,7 @@
 // those links; the list shows what will change. Clicking one closes the box
 // and opens that note at the link.
 
-import { parseLinktext, type App, type Plugin, type TFile } from "obsidian";
+import { parseLinktext, stripHeading, type App, type Plugin, type TFile } from "obsidian";
 
 export interface HeadingLink {
   source: TFile;
@@ -15,7 +15,9 @@ export interface HeadingLink {
   original: string;
 }
 
-const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+// Compare headings the way Obsidian does: links leave out some punctuation
+// ("Part: one" is linked as "Part one"), so ignore it on both sides.
+const norm = (s: string) => stripHeading(s).trim().replace(/\s+/g, " ").toLowerCase();
 
 /** Every link and embed in the vault that points to one of these headings of `file`. */
 export function findHeadingLinks(app: App, file: TFile, headings: string[]): HeadingLink[] {

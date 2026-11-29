@@ -301,7 +301,7 @@ function renamePrefill(tr: Transaction, h: HeadingLine): { text: string; caret: 
 }
 
 /** True if headings are locked in the note this editor state belongs to. */
-function isStrict(app: App, s: LockedHeadingsSettings, state: EditorState): boolean {
+export function isStrict(app: App, s: LockedHeadingsSettings, state: EditorState): boolean {
   if (!s.enabled) return false;
   if (s.vaultWide) return true;
   const file = state.field(editorInfoField, false)?.file;
@@ -321,6 +321,8 @@ function withLinks(app: App, state: EditorState, hits: HeadingLine[]): HeadingLi
  * For Arvnfig's own commands that move text: run `proceed` unless the edit
  * would remove or change locked headings. Then follow "deleteMode" (ask first,
  * block or allow). Moving a whole heading within the note isn't a change.
+ * `plan` is for a move to another note: "ask" skips headings whose links will
+ * all be updated, and counts only the links that would break.
  */
 export function guardHeadingEdit(
   app: App,
@@ -329,10 +331,14 @@ export function guardHeadingEdit(
   changes: ChangeSet,
   action: string,
   proceed: () => void,
+  plan: { safe: ReadonlySet<number>; broken: ReadonlyMap<number, number> } | null = null,
 ): void {
   const state = view.state;
   if (!isStrict(app, s, state) || s.deleteMode === "allow") { proceed(); return; }
-  let hits = massEditHits(state.update({ changes, filter: false }));
+  const tr = state.update({ changes, filter: false });
+  // With a plan, go by position: it knows which of several same-named headings moves.
+  let hits = plan ? lockedHeadingsTouched(tr) : massEditHits(tr);
+  if (plan && s.deleteMode === "ask") hits = hits.filter((h) => !plan.safe.has(h.from));
   if (hits.length > 0 && (s.linkedOnly || s.deleteLinkedOnly)) hits = withLinks(app, state, hits);
   if (hits.length === 0) { proceed(); return; }
   const what = `${hits.length} locked heading${hits.length === 1 ? "" : "s"}`;
@@ -341,7 +347,9 @@ export function guardHeadingEdit(
     return;
   }
   const file = state.field(editorInfoField, false)?.file ?? null;
-  const links = file ? countHeadingLinks(app, file, hits.map((h) => headingWords(h.text))) : 0;
+  const links = plan
+    ? hits.reduce((n, h) => n + (plan.broken.get(h.from) ?? 0), 0)
+    : file ? countHeadingLinks(app, file, hits.map((h) => headingWords(h.text))) : 0;
   new ConfirmDeleteModal(app, hits.map((h) => h.text), links, () => {
     if (!view.state.doc.eq(state.doc)) { new Notice("The note changed, so nothing was moved."); return; }
     proceed();

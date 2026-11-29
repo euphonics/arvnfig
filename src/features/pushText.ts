@@ -5,12 +5,59 @@
 // nothing while typing.
 
 import { FuzzySuggestModal, MarkdownView, Notice, type App, type Editor, type Plugin, type TFile } from "obsidian";
-import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
-import { guardHeadingEdit, type LockedHeadingsSettings } from "./lockedHeadings";
+import { invertedEffects, isolateHistory } from "@codemirror/commands";
+import { ChangeSet, StateEffect, type EditorState, type Extension, type Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { guardHeadingEdit, isStrict, type LockedHeadingsSettings } from "./lockedHeadings";
+import { applyLinkEdits, planLinkUpdates, type LinkEdit, type LinkPlan, type Span } from "./moveLinks";
 
-interface Span { from: number; to: number }
-interface Cut { text: string; deletes: ChangeSet; cursor: number }
+interface Cut {
+  text: string;
+  /** What's copied. */
+  spans: Span[];
+  /** What's removed: the spans plus a line break for whole lines. */
+  removed: Span[];
+  deletes: ChangeSet;
+  cursor: number;
+}
+
+/** A push to another note, kept with its step in the undo history. */
+interface Pushed { target: TFile; linksElsewhere: number }
+/** `back`: the pushed text is back in the note it came from (the push was undone). */
+const pushed = StateEffect.define<{ push: Pushed; back: boolean }>();
+
+/**
+ * Undo and redo only change this note, so say what they leave as it is in
+ * other notes. Costs nothing while typing: edits without effects are skipped.
+ */
+export function pushUndoNotice(app: App): Extension {
+  return [
+    invertedEffects.of((tr) => tr.effects
+      .filter((e) => e.is(pushed))
+      .map((e) => pushed.of({ push: e.value.push, back: !e.value.back }))),
+    EditorView.updateListener.of((update) => {
+      for (const tr of update.transactions) {
+        if (tr.effects.length === 0 || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) continue;
+        for (const e of tr.effects) if (e.is(pushed)) showUndoNotice(app, e.value.push, e.value.back);
+      }
+    }),
+  ];
+}
+
+function showUndoNotice(app: App, push: Pushed, back: boolean): void {
+  const { target, linksElsewhere: n } = push;
+  const name = target.basename;
+  if (app.vault.getFileByPath(target.path) !== target) {
+    new Notice(`${back ? "Undo" : "Redo"} only changed this note. ${name}, where the text was pushed, no longer exists.`, 10000);
+    return;
+  }
+  if (!back) {
+    new Notice(`Redo removed the text here again, but didn't add it to ${name}. Check that it's still there.`, 10000);
+    return;
+  }
+  const links = n === 0 ? "" : ` ${n === 1 ? "1 link in another note still points" : `${n} links in other notes still point`} to ${name}.`;
+  new Notice(`Undo brought the text back here, but didn't remove it from ${name}. Delete the copy there if you don't want both.${links}`, 10000);
+}
 
 /** Where the note's body starts (after the properties, which never move). */
 function bodyStart(doc: Text): number {
@@ -34,10 +81,7 @@ export function cutForPush(state: EditorState): Cut | null {
   const spans = picked
     .map((r) => ({ from: Math.max(r.from, start), to: r.to }))
     .filter((r) => r.to > r.from);
-  const text = spans
-    .map((r) => doc.sliceString(r.from, r.to).replace(/^\n+|\n+$/g, ""))
-    .filter((t) => t.trim() !== "")
-    .join("\n");
+  const text = textOf(doc, spans);
   if (text === "") return null;
 
   // Whole lines take one line break with them, so no empty line stays behind.
@@ -54,7 +98,24 @@ export function cutForPush(state: EditorState): Cut | null {
     if (last && from <= last.to) last.to = Math.max(last.to, to);
     else merged.push({ from, to });
   }
-  return { text, deletes: ChangeSet.of(merged, doc.length), cursor: merged[0].from };
+  return { text, spans, removed: merged, deletes: ChangeSet.of(merged, doc.length), cursor: merged[0].from };
+}
+
+/** The spans' text, one per line, with these link edits made in it. */
+function textOf(doc: Text, spans: readonly Span[], edits: readonly LinkEdit[] = []): string {
+  return spans
+    .map((r) => {
+      let out = "";
+      let at = r.from;
+      for (const e of edits) {
+        if (e.from < r.from || e.to > r.to) continue;
+        out += doc.sliceString(at, e.from) + e.insert;
+        at = e.to;
+      }
+      return (out + doc.sliceString(at, r.to)).replace(/^\n+|\n+$/g, "");
+    })
+    .filter((t) => t.trim() !== "")
+    .join("\n");
 }
 
 /** What to add at the end of a note so `text` starts on its own line. */
@@ -112,11 +173,15 @@ function pickOrder(app: App, current: TFile | null, lastTarget: string | null): 
     });
 }
 
-async function moveToNote(app: App, view: EditorView, doc: Text, cut: Cut, target: TFile): Promise<void> {
+async function moveToNote(
+  app: App, view: EditorView, doc: Text, cut: Cut, target: TFile, plan: LinkPlan | null,
+): Promise<void> {
   if (!view.state.doc.eq(doc)) { new Notice("The note changed, so nothing was pushed."); return; }
+  const here = plan?.here ?? [];
+  const staying = here.filter((e) => !cut.removed.some((r) => r.from <= e.from && r.to >= e.to));
   // Add first, remove second: if something goes wrong, the text is never lost.
   try {
-    await appendToNote(app, target, cut.text);
+    await appendToNote(app, target, textOf(doc, cut.spans, here));
   } catch (e) {
     console.error("[arvnfig] push failed", e);
     new Notice(`Couldn't write to ${target.basename}. Nothing was moved.`);
@@ -126,13 +191,53 @@ async function moveToNote(app: App, view: EditorView, doc: Text, cut: Cut, targe
     new Notice(`Copied to ${target.basename}, but this note changed, so the original text is still here.`);
     return;
   }
-  view.dispatch({ changes: cut.deletes, selection: { anchor: cut.cursor } });
-  new Notice(`Pushed to the bottom of ${target.basename}.`);
+  const changes = ChangeSet.of([...cut.removed, ...staying], doc.length);
+  const push: Pushed = { target, linksElsewhere: 0 };
+  view.dispatch({
+    changes,
+    selection: { anchor: changes.mapPos(cut.cursor) },
+    effects: pushed.of({ push, back: false }),
+    // Its own undo step, so undoing it never takes nearby typing along.
+    annotations: isolateHistory.of("full"),
+  });
+  // Links elsewhere last: by now the heading is where they'll point.
+  const { updated, failed } = plan ? await applyLinkEdits(app, plan.elsewhere) : { updated: 0, failed: 0 };
+  push.linksElsewhere = updated;
+  const total = updated + here.length;
+  const count = (n: number) => (n === 1 ? "1 link" : `${n} links`);
+  new Notice(
+    `Pushed to the bottom of ${target.basename}.`
+      + (total > 0 ? ` Updated ${count(total)}.` : "")
+      + (failed > 0 ? ` Couldn't update ${count(failed)}.` : ""),
+    failed > 0 ? 10000 : undefined,
+  );
 }
 
-export function registerPushText(plugin: Plugin, getHeadingSettings: () => LockedHeadingsSettings): void {
+export function registerPushText(
+  plugin: Plugin,
+  getHeadingSettings: () => LockedHeadingsSettings,
+  updateLinks: () => boolean,
+): void {
   const { app } = plugin;
   let lastTarget: string | null = null;
+  plugin.registerEditorExtension(pushUndoNotice(app));
+
+  const pushTo = async (view: EditorView, source: TFile | null, doc: Text, cut: Cut, target: TFile) => {
+    const settings = getHeadingSettings();
+    let plan: LinkPlan | null = null;
+    if (source && updateLinks() && isStrict(app, settings, view.state)) {
+      try {
+        plan = await planLinkUpdates(app, source, doc, cut.spans, target);
+      } catch (e) {
+        console.error("[arvnfig] couldn't plan link updates", e); // the guard below still asks
+      }
+    }
+    if (!view.state.doc.eq(doc)) { new Notice("The note changed, so nothing was pushed."); return; }
+    guardHeadingEdit(app, settings, view, cut.deletes, "Push", () => {
+      lastTarget = target.path;
+      void moveToNote(app, view, doc, cut, target, plan);
+    }, plan);
+  };
 
   plugin.addCommand({
     id: "push-to-bottom-of-this-note",
@@ -149,10 +254,7 @@ export function registerPushText(plugin: Plugin, getHeadingSettings: () => Locke
       const cut = cutForPush(view.state);
       if (!cut) { new Notice("Nothing to push."); return; }
       new PickNoteModal(app, pickOrder(app, ctx.file, lastTarget), (target) => {
-        guardHeadingEdit(app, getHeadingSettings(), view, cut.deletes, "Push", () => {
-          lastTarget = target.path;
-          void moveToNote(app, view, doc, cut, target);
-        });
+        void pushTo(view, ctx.file, doc, cut, target);
       }).open();
     },
   });

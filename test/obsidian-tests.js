@@ -506,6 +506,10 @@
     const pl = ws.getLeaf("split");
     let tl = null;
     const lh = app.plugins.plugins.arvnfig.settings.lockedHeadings;
+    const all = app.plugins.plugins.arvnfig.settings;
+    const savedUpdate = all.updatePushedLinks;
+    const extra = [];
+    all.updatePushedLinks = false; // the first strict tests cover the setting off
     try {
       await pl.openFile(src, { state: { mode: "source" } });
       ws.setActiveLeaf(pl, { focus: true });
@@ -632,13 +636,217 @@
       await wait(700);
       const got2 = await app.vault.read(dst);
       ok(text() === "---\nstrict-headings: true\n---\nend" && got2 === got + "\n## Head\nbody", `push there, strict: "Push anyway" moves it: ${J(got2)}`);
+
+      // --- Undo and redo of a push to another note say what they leave behind ---
+      const notices = () => [...document.querySelectorAll(".notice")].map((e) => e.textContent);
+      const clearNotices = () => document.querySelectorAll(".notice").forEach((e) => e.remove());
+      const ed = pl.view.editor;
+      tl.detach(); tl = null;
+      pcm.focus();
+      setup("keep\nundo me\nkeep 2", "undo me");
+      pcm.dispatch({ changes: { from: 0, insert: "T" }, userEvent: "input.type" }); // typing right before the push
+      pcm.dispatch({ selection: { anchor: text().indexOf("undo me"), head: text().indexOf("undo me") + 7 } });
+      await pick("Push Test Target");
+      ok(text() === "Tkeep\nkeep 2", `push undo: (setup) pushed: ${J(text())}`);
+      pcm.dispatch({ changes: { from: text().length, insert: " later" }, userEvent: "input.type" });
+      clearNotices();
+      ed.undo();
+      await wait(100);
+      ok(text() === "Tkeep\nkeep 2" && !notices().some((n) => /^Undo/.test(n)), `push undo: undoing later typing says nothing: ${J(text())} ${J(notices())}`);
+      ed.undo();
+      await wait(100);
+      ok(text() === "Tkeep\nundo me\nkeep 2", `push undo: undoes only the push: ${J(text())}`);
+      ok(notices().some((n) => n.startsWith("Undo brought the text back here") && n.includes("Push Test Target") && !n.includes("link")), `push undo: warns about the copy: ${J(notices())}`);
+      ok((await app.vault.read(dst)).endsWith("\nundo me"), "push undo: the copy is indeed still there");
+      clearNotices();
+      ed.redo();
+      await wait(100);
+      ok(text() === "Tkeep\nkeep 2" && notices().some((n) => n.startsWith("Redo removed the text here again")), `push redo: warns too: ${J(notices())}`);
+      clearNotices();
+      ed.undo();
+      await wait(100);
+      ok(notices().filter((n) => n.startsWith("Undo brought")).length === 1, "push undo: warns again after a redo");
+      clearNotices();
+      setup("one\ntwo", "one");
+      await here();
+      clearNotices();
+      ed.undo();
+      await wait(100);
+      ok(text() === "one\ntwo" && !notices().some((n) => /^Undo/.test(n)), "push undo: none for a push within the note");
+
+      // --- Links to pushed headings are updated (strict notes) ---
+      const S = "Push Test Source", T = "Push Test Target";
+      const FM = "---\nstrict-headings: true\n---\n";
+      const oth = await make("Push Test Other.md", "x");
+      extra.push(oth);
+      const read = (f) => app.vault.read(f);
+      // Put text in the notes, wait for the link index, then select `sel` in the source.
+      const stage = async (srcText, sel, dstText, othText) => {
+        await app.vault.modify(dst, dstText);
+        await app.vault.modify(oth, othText);
+        setup(srcText, sel);
+        await pl.view.save();
+        await wait(900);
+        clearNotices();
+      };
+      const othText = `---\nrel: "[[${S}#Moved one]]"\n---\nü [[${S}#Moved one|alias]] ![[${S}#Moved one]] [md](Push%20Test%20Source.md#Moved%20one) [[${S}#Stays]] [[${S}]]\n\n| t |\n| --- |\n| [[${S}#Moved one\\|cell]] |\n\n\`\`\`\n[[${S}#Moved one]]\n\`\`\`\n`;
+      const moved = `## Moved: one\nin [[#Moved one|self]] and [[${S}#Moved one]]`;
+      const srcText = `${FM}See [[#Moved one]] and [[#Stays]].\n## Stays\nx\n${moved}`;
+      Object.assign(lh, { linkedOnly: true, deleteLinkedOnly: true, deleteMode: "ask" });
+
+      await stage(srcText, moved, "target\n", othText);
+      await pick(T);
+      ok(confirmBox() && text() === srcText, "push links: setting off asks, even for a heading with punctuation (\"Moved: one\")");
+      await closeModals();
+
+      all.updatePushedLinks = true;
+      await stage(srcText, moved, `target [[${S}#Moved one]]\n`, othText);
+      await pick(T);
+      await wait(700);
+      ok(!confirmBox(), "push links: no question when every link can be updated");
+      ok(text() === `${FM}See [[${T}#Moved one]] and [[#Stays]].\n## Stays\nx\n`.replace(/\n$/, ""), `push links: source note: ${J(text())}`);
+      let g = await read(dst);
+      ok(g === `target [[#Moved one]]\n## Moved: one\nin [[#Moved one|self]] and [[#Moved one]]\n`, `push links: target note and pushed text: ${J(g)}`);
+      g = await read(oth);
+      const wantOther = othText.split("\`\`\`")[0].split("```")[0]
+        .split(`${S}#Moved one`).join(`${T}#Moved one`)
+        .replace("Push%20Test%20Source.md#Moved", "Push%20Test%20Target.md#Moved") + othText.slice(othText.indexOf("```"));
+      ok(g === wantOther, `push links: links, embeds, properties, tables; not code or other headings: ${J(g)}`);
+      ok(notices().some((n) => /Updated 8 links/.test(n)), `push links: notice counts them: ${J(notices())}`);
+      clearNotices();
+      ed.undo();
+      await wait(150);
+      ok(text() === srcText, `push links: undo restores the source, links too: ${J(text())}`);
+      ok(notices().some((n) => n.startsWith("Undo brought") && /6 links in other notes still point to Push Test Target/.test(n)), `push links: undo warns about the links: ${J(notices())}`);
+
+      // Same heading name already in the target: links would lead to the wrong one.
+      await stage(srcText, moved, "## Moved: one\nalready here\n", othText);
+      const dup = await read(dst);
+      await pick(T);
+      ok(confirmBox() && /links point/.test(confirmBox().textContent), `push links: name already in target asks: ${J(confirmBox()?.textContent)}`);
+      await closeModals();
+      ok(text() === srcText && (await read(dst)) === dup && (await read(oth)) === othText, "push links: cancel changes no note");
+      await pick(T);
+      document.querySelector(".arvnfig-confirm-delete .mod-warning")?.click();
+      await wait(1000);
+      ok((await read(dst)).startsWith(dup + "## Moved: one") && (await read(oth)) === othText, `push links: "Push anyway" doesn't redirect links to the wrong heading: ${J(await read(oth))}`);
+
+      // Block still blocks.
+      lh.deleteMode = "block";
+      await stage(srcText, moved, "target\n", othText);
+      await pick(T);
+      ok(!confirmBox() && text() === srcText && (await read(dst)) === "target\n" && (await read(oth)) === othText, "push links: block changes no note");
+      lh.deleteMode = "ask";
+
+      // Two headings with the same name in the source: only links to the moved one change.
+      const two = `${FM}# A\n## Dup\na\n# B\n## Dup\nb`;
+      await stage(two, "# B\n## Dup\nb", "target\n", `[[${S}#Dup]] [[${S}#A#Dup]] [[${S}#B#Dup]] [[${S}#B]]\n`);
+      await pick(T);
+      await wait(700);
+      g = await read(oth);
+      ok(!confirmBox() && g === `[[${S}#Dup]] [[${S}#A#Dup]] [[${T}#B#Dup]] [[${T}#B]]\n`, `push links: duplicate names, only the moved heading's links: ${J(g)}`);
+
+      // Moving a subheading without its parents: the parent part of the link is dropped.
+      await stage(`${FM}# A\n## Sub\nb`, "## Sub\nb", "target\n", `[[${S}#A#Sub]]\n`);
+      await pick(T);
+      await wait(700);
+      g = await read(oth);
+      ok(g === `[[${T}#Sub]]\n`, `push links: parent heading left behind: ${J(g)}`);
+
+      // Unsaved typing in another note that has links: kept, and links still right.
+      await stage(`${FM}x\n## Solo\nb`, "## Solo\nb", "target\n", `[[${S}#Solo]]\n`);
+      tl = ws.createLeafBySplit(pl);
+      await tl.openFile(oth, { state: { mode: "source" } });
+      await wait(400);
+      ws.setActiveLeaf(pl, { focus: true });
+      pcm.focus();
+      tl.view.editor.cm.dispatch({ changes: { from: 0, insert: `new [[${S}#Solo|n]] ` }, userEvent: "input.type" });
+      await pick(T);
+      await wait(1500);
+      g = await read(oth);
+      ok(g === `new [[${T}#Solo|n]] [[${T}#Solo]]\n`, `push links: unsaved typing in a linking note: ${J(g)}`);
+      ok(tl.view.editor.cm.state.doc.toString() === g, `push links: its open editor shows the update: ${J(tl.view.editor.cm.state.doc.toString())}`);
+
+      // Not a strict note: links are left alone.
+      tl.detach(); tl = null;
+      await stage("x\n## Solo\nb", "## Solo\nb", "target\n", `[[${S}#Solo]]\n`);
+      await pick(T);
+      await wait(500);
+      ok(text() === "x" && (await read(oth)) === `[[${S}#Solo]]\n`, "push links: a note without strict headings isn't affected");
     } finally {
       await closeModals();
+      all.updatePushedLinks = savedUpdate;
       if (tl?.parent) tl.detach();
       if (pl.parent) pl.detach();
       await wait(300);
       await app.vault.delete(src);
       await app.vault.delete(dst);
+      for (const x of extra) await app.vault.delete(x);
+      if (leaf.parent) ws.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
+  // --- Even out panes ---
+  {
+    const ws = app.workspace;
+    const EVEN = "arvnfig:even-out-panes";
+    const size = (n, side) => n.containerEl.getBoundingClientRect()[side];
+    const even = (nodes, side) => { const s = nodes.map((n) => size(n, side)); return Math.max(...s) - Math.min(...s) < 3; };
+    const uneven = (nodes) => nodes.forEach((n, i) => n.setDimension(i === 0 ? 70 : 30 / (nodes.length - 1)));
+    const before = ws.rootSplit.children.map((n) => [n, n.dimension]);
+    const made = [];
+    let pop = null;
+    try {
+      // Mixed: columns, one of them split into rows. Widths even out, heights stay.
+      const c = ws.getLeaf("split");
+      made.push(c);
+      const below = ws.createLeafBySplit(c, "horizontal");
+      made.push(below);
+      const rows = below.parent.parent;
+      ws.setActiveLeaf(c, { focus: true });
+      await wait(300);
+      const cols = rows.parent;
+      ok(rows.direction === "horizontal" && cols.direction === "vertical", `even panes: (setup) rows inside columns: ${rows.direction} in ${cols.direction}`);
+      uneven(cols.children);
+      uneven(rows.children);
+      await wait(300);
+      const h0 = size(rows.children[0], "height");
+      ok(!even(cols.children, "width") && !even(rows.children, "height"), "even panes: (setup) sizes are uneven");
+      const sidebar = size(ws.leftSplit, "width");
+      ok(app.commands.executeCommandById(EVEN), "even panes: command runs");
+      await wait(400);
+      ok(even(cols.children, "width"), `even panes, mixed: equal widths: ${JSON.stringify(cols.children.map((n) => Math.round(size(n, "width"))))}`);
+      ok(Math.abs(size(rows.children[0], "height") - h0) < 3 && !even(rows.children, "height"), "even panes, mixed: row heights unchanged");
+      ok(size(ws.leftSplit, "width") === sidebar, "even panes: sidebar unchanged");
+      ok(cols.children.every((n) => n.serialize().dimension == null), "even panes: equal sizes are what Obsidian saves");
+
+      // Only stacked panes (a pop-out window): heights even out; the main window stays.
+      uneven(cols.children);
+      const p1 = ws.openPopoutLeaf();
+      pop = p1;
+      await p1.setViewState({ type: "empty" });
+      await wait(800);
+      ws.setActiveLeaf(p1, { focus: true });
+      ok(!app.commands.findCommand(EVEN).checkCallback(true), "even panes: unavailable with one pane in the window");
+      const p2 = ws.createLeafBySplit(p1, "horizontal");
+      const p3 = ws.createLeafBySplit(p2, "horizontal");
+      made.push(p2, p3);
+      ws.setActiveLeaf(p1, { focus: true });
+      await wait(400);
+      const stack = p1.parent.parent;
+      ok(stack.direction === "horizontal" && stack.children.length === 3, `even panes: (setup) three stacked: ${stack.direction} ${stack.children.length}`);
+      uneven(stack.children);
+      await wait(300);
+      ok(!even(stack.children, "height"), "even panes: (setup) stacked heights are uneven");
+      app.commands.executeCommandById(EVEN);
+      await wait(400);
+      ok(even(stack.children, "height"), `even panes, stacked: equal heights: ${JSON.stringify(stack.children.map((n) => Math.round(size(n, "height"))))}`);
+      ok(cols.children[0].dimension === 70, "even panes: other windows unchanged");
+    } finally {
+      for (const l of [...made, pop]) if (l?.parent) l.detach();
+      await wait(300);
+      for (const [n, d] of before) if (ws.rootSplit.children.includes(n)) n.setDimension(d ?? null);
+      ws.requestSaveLayout();
       if (leaf.parent) ws.setActiveLeaf(leaf, { focus: true });
     }
   }

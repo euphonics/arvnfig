@@ -11,6 +11,7 @@ import { registerHeadingPathSuggest } from "./features/headingPathSuggest";
 import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
+import { registerEvenPanes } from "./features/evenPanes";
 
 interface ArvnfigSettings {
   lockedHeadings: LockedHeadingsSettings;
@@ -18,12 +19,15 @@ interface ArvnfigSettings {
   renameLinks: boolean;
   /** Suggest headings by their parent headings after [[# or [[Note#. */
   headingPathSuggest: boolean;
+  /** Update links to headings pushed from a strict-headings note to another note. */
+  updatePushedLinks: boolean;
 }
 
 const DEFAULT_SETTINGS: ArvnfigSettings = {
   lockedHeadings: DEFAULT_LOCKED_HEADINGS,
   renameLinks: true,
   headingPathSuggest: true,
+  updatePushedLinks: true,
 };
 
 export default class ArvnfigPlugin extends Plugin {
@@ -37,7 +41,8 @@ export default class ArvnfigPlugin extends Plugin {
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerCloseTabs(this);
     registerSyncPanes(this);
-    registerPushText(this, () => this.settings.lockedHeadings);
+    registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
+    registerEvenPanes(this);
 
     this.addCommand({
       id: "toggle-strict-headings",
@@ -164,5 +169,10 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Find headings by their parent headings")
       .setDesc("After [[# or [[Note#, type words from the parent headings and then the heading, in order. E.g. [[#act 1 part 2 heading 3 finds \"My heading 3\" under \"Act 1\" › \"Part 2\". Needs at least two words; otherwise Obsidian's own suggestions show.")
       .addToggle((t) => t.setValue(this.plugin.settings.headingPathSuggest).onChange(async (v) => { this.plugin.settings.headingPathSuggest = v; await save(); }));
+
+    new Setting(containerEl)
+      .setName("Update links when you push a heading to another note")
+      .setDesc("In notes with locked headings, links to a whole heading you push to another note are changed to point there. If any link can't be updated, the delete setting above decides (ask first, block or allow). Off: links aren't changed.")
+      .addToggle((t) => t.setValue(this.plugin.settings.updatePushedLinks).onChange(async (v) => { this.plugin.settings.updatePushedLinks = v; await save(); }));
   }
 }
