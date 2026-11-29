@@ -796,7 +796,21 @@
     const before = ws.rootSplit.children.map((n) => [n, n.dimension]);
     const made = [];
     let pop = null;
+    const sides = [ws.leftSplit, ws.rightSplit];
+    const wasCollapsed = sides.map((s) => s.collapsed);
+    const setSides = async (left, right) => {
+      for (const [s, open] of [[ws.leftSplit, left], [ws.rightSplit, right]]) {
+        if (open && s.collapsed) s.expand();
+        if (!open && !s.collapsed) s.collapse();
+      }
+      await wait(700);
+    };
+    // Right edge of each column but the last: where the dividers are.
+    const dividers = (nodes) => nodes.slice(0, -1).map((n) => n.containerEl.getBoundingClientRect().right);
+    const spaced = (nodes, from, to) =>
+      dividers(nodes).every((x, i) => Math.abs(x - (from + ((i + 1) * (to - from)) / nodes.length)) < 2);
     try {
+      await setSides(false, false);
       // Mixed: columns, one of them split into rows. Widths even out, heights stay.
       const c = ws.getLeaf("split");
       made.push(c);
@@ -813,15 +827,73 @@
       const h0 = size(rows.children[0], "height");
       ok(!even(cols.children, "width") && !even(rows.children, "height"), "even panes: (setup) sizes are uneven");
       const sidebar = size(ws.leftSplit, "width");
+      const whole = ws.containerEl.getBoundingClientRect();
+      const paneArea = () => ws.rootSplit.containerEl.getBoundingClientRect();
+      ok(paneArea().left - whole.left > 20, `even panes: (setup) ribbon is showing: ${Math.round(paneArea().left - whole.left)}px`);
       ok(app.commands.executeCommandById(EVEN), "even panes: command runs");
       await wait(400);
-      ok(even(cols.children, "width"), `even panes, mixed: equal widths: ${JSON.stringify(cols.children.map((n) => Math.round(size(n, "width"))))}`);
+      ok(spaced(cols.children, whole.left, whole.right), `even panes, mixed: dividers even across the window, ribbon included: ${JSON.stringify(dividers(cols.children).map(Math.round))} of ${Math.round(whole.width)}`);
       ok(Math.abs(size(rows.children[0], "height") - h0) < 3 && !even(rows.children, "height"), "even panes, mixed: row heights unchanged");
       ok(size(ws.leftSplit, "width") === sidebar, "even panes: sidebar unchanged");
-      ok(cols.children.every((n) => n.serialize().dimension == null), "even panes: equal sizes are what Obsidian saves");
+      const saved = cols.children.map((n) => n.serialize().dimension);
+      ok(cols.children.every((n, i) => Math.abs(saved[i] - (100 * size(n, "width")) / paneArea().width) < 0.5), `even panes: Obsidian saves these sizes: ${JSON.stringify(saved.map((d) => Math.round(d)))}`);
+      const first = dividers(cols.children);
+      app.commands.executeCommandById(EVEN);
+      await wait(300);
+      ok(dividers(cols.children).every((x, i) => Math.abs(x - first[i]) < 1), "even panes: running it again changes nothing");
+
+      // Columns inside the leftmost column: even within that column, ribbon included.
+      const firstTabs = cols.children[0];
+      const inner1 = ws.createLeafBySplit(firstTabs.children[0], "horizontal");
+      const inner2 = ws.createLeafBySplit(inner1, "vertical");
+      made.push(inner2, inner1);
+      ws.setActiveLeaf(c, { focus: true });
+      await wait(300);
+      const nested = inner1.parent.parent;
+      uneven(cols.children);
+      uneven(nested.children);
+      app.commands.executeCommandById(EVEN);
+      await wait(400);
+      ok(nested.direction === "vertical" && nested !== cols && spaced(nested.children, whole.left, dividers(cols.children)[0]) && spaced(cols.children, whole.left, whole.right),
+        `even panes, nested: ${JSON.stringify(dividers(nested.children).map(Math.round))} in ${JSON.stringify(dividers(cols.children).map(Math.round))}`);
+      inner2.detach();
+      inner1.detach();
+      await wait(300);
+
+      // Right sidebar open: even between the window's left edge and the sidebar.
+      await setSides(false, true);
+      uneven(cols.children);
+      app.commands.executeCommandById(EVEN);
+      await wait(400);
+      ok(paneArea().right < whole.right - 50 && spaced(cols.children, whole.left, paneArea().right), `even panes, right sidebar open: ${JSON.stringify(dividers(cols.children).map(Math.round))} up to ${Math.round(paneArea().right)}`);
+      // Left sidebar open: the ribbon isn't next to the panes, so they're equal.
+      await setSides(true, false);
+      uneven(cols.children);
+      app.commands.executeCommandById(EVEN);
+      await wait(400);
+      ok(size(ws.leftSplit, "width") > 50 && even(cols.children, "width"), `even panes, left sidebar open: equal panes: ${JSON.stringify(cols.children.map((n) => Math.round(size(n, "width"))))}`);
+      await setSides(false, false);
+
+      // Exactly two columns: the divider is in the center of the window. Closing
+      // the test panes leaves Dev's own columns; only check if there are two.
+      below.detach();
+      c.detach();
+      await wait(400);
+      if (ws.rootSplit.direction === "vertical" && ws.rootSplit.children.length === 2) {
+        ws.setActiveLeaf(leaf, { focus: true });
+        uneven(ws.rootSplit.children);
+        await wait(200);
+        app.commands.executeCommandById(EVEN);
+        await wait(400);
+        const x = dividers(ws.rootSplit.children)[0];
+        ok(Math.abs(x - (whole.left + whole.right) / 2) < 2, `even panes, two columns: divider in the center of the window: ${x.toFixed(1)} of ${whole.width.toFixed(1)}`);
+      } else {
+        out.push(`SKIP even panes, two columns: Dev has ${ws.rootSplit.children.length} (${ws.rootSplit.direction})`);
+      }
 
       // Only stacked panes (a pop-out window): heights even out; the main window stays.
-      uneven(cols.children);
+      const main = ws.rootSplit.children;
+      uneven(main);
       const p1 = ws.openPopoutLeaf();
       pop = p1;
       await p1.setViewState({ type: "empty" });
@@ -841,10 +913,11 @@
       app.commands.executeCommandById(EVEN);
       await wait(400);
       ok(even(stack.children, "height"), `even panes, stacked: equal heights: ${JSON.stringify(stack.children.map((n) => Math.round(size(n, "height"))))}`);
-      ok(cols.children[0].dimension === 70, "even panes: other windows unchanged");
+      ok(main[0].dimension === 70, "even panes: other windows unchanged");
     } finally {
       for (const l of [...made, pop]) if (l?.parent) l.detach();
       await wait(300);
+      for (const [i, s] of sides.entries()) if (s.collapsed !== wasCollapsed[i]) { if (wasCollapsed[i]) s.collapse(); else s.expand(); }
       for (const [n, d] of before) if (ws.rootSplit.children.includes(n)) n.setDimension(d ?? null);
       ws.requestSaveLayout();
       if (leaf.parent) ws.setActiveLeaf(leaf, { focus: true });
