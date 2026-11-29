@@ -10,6 +10,7 @@ import { registerRenameLinks } from "./features/renameLinks";
 import { registerHeadingPathSuggest } from "./features/headingPathSuggest";
 import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
+import { registerPushText } from "./features/pushText";
 
 interface ArvnfigSettings {
   lockedHeadings: LockedHeadingsSettings;
@@ -36,6 +37,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerCloseTabs(this);
     registerSyncPanes(this);
+    registerPushText(this, () => this.settings.lockedHeadings);
 
     this.addCommand({
       id: "toggle-strict-headings",

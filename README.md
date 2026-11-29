@@ -5,6 +5,7 @@ Personal Obsidian plugin (id `arvnfig`).
 - Locked headings: renaming a heading that links point to opens Obsidian's rename box, deleting one asks first, find and replace that would change locked headings asks, blocks or allows.
 - Close tabs to the right / left: two commands (assign hotkeys in Obsidian) that close the tabs beside the active one in its own tab group only. Pinned tabs stay.
 - Sync pane position: one command; every other pane showing the focused note jumps to its scroll position and cursor (edit or reading view, any window).
+- Push selection to the bottom of this note / another note: two commands that move the selection (or the current line) to the end of a note. Respects locked headings.
 - Heading-path link suggestions: after `[[#` or `[[Note#`, type words from parent headings then the heading, in order.
 
 ## Build

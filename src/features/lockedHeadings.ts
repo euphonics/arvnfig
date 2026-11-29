@@ -20,7 +20,7 @@
 import { Modal, Notice, editorInfoField, type App, type TFile } from "obsidian";
 import { findHeadingLinks } from "./renameLinks";
 import { inCodeOrFrontmatter, noteEdit } from "./regions";
-import { Annotation, EditorState, StateField, Transaction, type Extension, type Text } from "@codemirror/state";
+import { Annotation, EditorState, StateField, Transaction, type ChangeSet, type Extension, type Text } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 
 /** What a multi-line edit that deletes locked headings does (e.g. select all + Delete). */
@@ -300,29 +300,63 @@ function renamePrefill(tr: Transaction, h: HeadingLine): { text: string; caret: 
   return { text: newLine.text.slice(prefix.length), caret };
 }
 
+/** True if headings are locked in the note this editor state belongs to. */
+function isStrict(app: App, s: LockedHeadingsSettings, state: EditorState): boolean {
+  if (!s.enabled) return false;
+  if (s.vaultWide) return true;
+  const file = state.field(editorInfoField, false)?.file;
+  if (!file) return false;
+  const value = app.metadataCache.getFileCache(file)?.frontmatter?.[s.property];
+  return value === true || value === "true";
+}
+
+/** The headings that links point to (the metadata cache reflects the saved note). */
+function withLinks(app: App, state: EditorState, hits: HeadingLine[]): HeadingLine[] {
+  const file = state.field(editorInfoField, false)?.file;
+  if (!file) return [];
+  return hits.filter((h) => findHeadingLinks(app, file, [headingWords(h.text)]).length > 0);
+}
+
+/**
+ * For Arvnfig's own commands that move text: run `proceed` unless the edit
+ * would remove or change locked headings. Then follow "deleteMode" (ask first,
+ * block or allow). Moving a whole heading within the note isn't a change.
+ */
+export function guardHeadingEdit(
+  app: App,
+  s: LockedHeadingsSettings,
+  view: EditorView,
+  changes: ChangeSet,
+  action: string,
+  proceed: () => void,
+): void {
+  const state = view.state;
+  if (!isStrict(app, s, state) || s.deleteMode === "allow") { proceed(); return; }
+  let hits = massEditHits(state.update({ changes, filter: false }));
+  if (hits.length > 0 && (s.linkedOnly || s.deleteLinkedOnly)) hits = withLinks(app, state, hits);
+  if (hits.length === 0) { proceed(); return; }
+  const what = `${hits.length} locked heading${hits.length === 1 ? "" : "s"}`;
+  if (s.deleteMode === "block") {
+    new Notice(`${action} would remove or change ${what}. Nothing was moved.`);
+    return;
+  }
+  const file = state.field(editorInfoField, false)?.file ?? null;
+  const links = file ? countHeadingLinks(app, file, hits.map((h) => headingWords(h.text))) : 0;
+  new ConfirmDeleteModal(app, hits.map((h) => h.text), links, () => {
+    if (!view.state.doc.eq(state.doc)) { new Notice("The note changed, so nothing was moved."); return; }
+    proceed();
+    view.focus();
+  }, `${action} would remove or change ${what}`, `${action} anyway`).open();
+}
+
 export function lockedHeadingsExtension(app: App, getSettings: () => LockedHeadingsSettings): Extension {
   let lastNotice = 0;
   // While the Rename box is opening, keystrokes still land in the editor.
   // Collect them so nothing typed in that gap is lost.
   let pending: { headingFrom: number; text: string; caret: number } | null = null;
 
-  const isActive = (state: EditorState): boolean => {
-    const s = getSettings();
-    if (!s.enabled) return false;
-    if (s.vaultWide) return true;
-    const file = state.field(editorInfoField, false)?.file;
-    if (!file) return false;
-    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
-    const value = fm?.[s.property];
-    return value === true || value === "true";
-  };
-
-  /** The hits that links point to (the metadata cache reflects the saved note). */
-  const linkedHits = (state: EditorState, hits: HeadingLine[]): HeadingLine[] => {
-    const file = state.field(editorInfoField, false)?.file;
-    if (!file) return [];
-    return hits.filter((h) => findHeadingLinks(app, file, [headingWords(h.text)]).length > 0);
-  };
+  const isActive = (state: EditorState): boolean => isStrict(app, getSettings(), state);
+  const linkedHits = (state: EditorState, hits: HeadingLine[]): HeadingLine[] => withLinks(app, state, hits);
 
   /** Locked headings this edit touches, honoring the "linked only" setting. */
   const lockedHits = (tr: Transaction): HeadingLine[] => {

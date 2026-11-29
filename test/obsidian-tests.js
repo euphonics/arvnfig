@@ -492,6 +492,157 @@
     }
   }
 
+  // --- Push text to the bottom of this note / another note ---
+  {
+    const ws = app.workspace;
+    const HERE = "arvnfig:push-to-bottom-of-this-note", THERE = "arvnfig:push-to-bottom-of-another-note";
+    const make = async (path, text) => {
+      const old = app.vault.getAbstractFileByPath(path);
+      if (old) await app.vault.delete(old);
+      return app.vault.create(path, text);
+    };
+    const src = await make("Push Test Source.md", "x");
+    const dst = await make("Push Test Target.md", "target");
+    const pl = ws.getLeaf("split");
+    let tl = null;
+    const lh = app.plugins.plugins.arvnfig.settings.lockedHeadings;
+    try {
+      await pl.openFile(src, { state: { mode: "source" } });
+      ws.setActiveLeaf(pl, { focus: true });
+      await wait(500);
+      const pcm = pl.view.editor.cm;
+      const text = () => pcm.state.doc.toString();
+      const J = JSON.stringify;
+      // Set the note's text and select `sel` (a string in it), or put the cursor at `sel` if caret.
+      const setup = (body, sel, caret = false) => {
+        pcm.dispatch({ changes: { from: 0, to: pcm.state.doc.length, insert: body } });
+        const at = body.indexOf(sel);
+        pcm.dispatch({ selection: caret ? { anchor: at } : { anchor: at, head: at + sel.length } });
+        pcm.focus();
+      };
+      const here = async () => { app.commands.executeCommandById(HERE); await wait(150); };
+      const confirmBox = () => document.querySelector(".arvnfig-confirm-delete");
+      const pick = async (name) => {
+        app.commands.executeCommandById(THERE);
+        await wait(400);
+        const input = document.querySelector(".prompt input");
+        if (!input) return false;
+        input.value = name;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await wait(400);
+        const item = document.querySelector(".prompt .suggestion-item");
+        if (!item) return false;
+        item.click();
+        await wait(700);
+        return true;
+      };
+
+      setup("one\ntwo\nthree", "one");
+      await here();
+      ok(text() === "two\nthree\none", `push here: whole line, no empty line left: ${J(text())}`);
+      pl.view.editor.undo();
+      ok(text() === "one\ntwo\nthree", `push here: one undo restores it: ${J(text())}`);
+      setup("one\ntwo\nthree\n", "two", true);
+      await here();
+      ok(text() === "one\nthree\ntwo\n", `push here: no selection moves the current line: ${J(text())}`);
+      setup("say hello now\nend", "hello ");
+      await here();
+      ok(text() === "say now\nend\nhello ", `push here: part of a line: ${J(text())}`);
+      setup("a\nb\nc\nd", "a\nb\n");
+      await here();
+      ok(text() === "c\nd\na\nb", `push here: selection ending in a line break: ${J(text())}`);
+      setup("a\nlast", "last");
+      await here();
+      ok(text() === "a\nlast", `push here: already at the bottom: ${J(text())}`);
+      setup("---\nk: v\n---\na\nb", "---\nk: v\n---\na");
+      await here();
+      ok(text() === "---\nk: v\n---\nb\na", `push here: properties stay put: ${J(text())}`);
+      // Source mode only: Live Preview moves the cursor out of the hidden properties.
+      const setSource = async (source) => {
+        await pl.setViewState({ type: "markdown", state: { file: src.path, mode: "source", source } });
+        await wait(400);
+      };
+      await setSource(true);
+      setup("---\nk: v\n---\na\nb", "k: v", true);
+      ok(pcm.state.selection.main.head === 4, "push here: (setup) cursor is in the properties");
+      await here();
+      ok(text() === "---\nk: v\n---\na\nb", "push here: cursor in properties does nothing");
+      await setSource(false);
+
+      // Another note, not open: text added on its own line, then removed here.
+      setup("keep\nmove me\nkeep 2", "move me");
+      ok(await pick("Push Test Target"), "push there: note picker opens");
+      ok(text() === "keep\nkeep 2", `push there: removed from source: ${J(text())}`);
+      let got = await app.vault.read(dst);
+      ok(got === "target\nmove me", `push there: added to target: ${J(got)}`);
+
+      // Another note, open with unsaved typing: nothing lost.
+      tl = ws.createLeafBySplit(pl);
+      await tl.openFile(dst, { state: { mode: "source" } });
+      await wait(400);
+      const tcm = tl.view.editor.cm;
+      tcm.dispatch({ changes: { from: tcm.state.doc.length, insert: " unsaved" }, userEvent: "input.type" });
+      ws.setActiveLeaf(pl, { focus: true });
+      setup("keep\nsecond", "second");
+      await pick("Push Test Target");
+      await wait(2500);
+      got = await app.vault.read(dst);
+      ok(got === "target\nmove me unsaved\nsecond", `push there: open target keeps unsaved typing: ${J(got)}`);
+      ok(tcm.state.doc.toString() === got, `push there: open target shows it: ${J(tcm.state.doc.toString())}`);
+      app.commands.executeCommandById(THERE);
+      await wait(400);
+      const first = document.querySelector(".prompt .suggestion-item")?.textContent;
+      const listed = [...document.querySelectorAll(".prompt .suggestion-item")].map((e) => e.textContent);
+      ok(first === "Push Test Target" && !listed.includes("Push Test Source"), `push there: last target first, current note not listed: ${J(first)}`);
+      document.querySelector(".modal-bg")?.click();
+      await wait(300);
+
+      // Strict headings.
+      const strict = "---\nstrict-headings: true\n---\n## Head\nbody\nend";
+      const before = await app.vault.read(dst);
+      Object.assign(lh, { linkedOnly: false, deleteLinkedOnly: false, deleteMode: "ask" });
+      setup(strict, "## Head\nbody");
+      await pl.view.save();
+      for (let i = 0; i < 30 && !app.metadataCache.getFileCache(src)?.frontmatter?.["strict-headings"]; i++) await wait(100);
+      await here();
+      ok(!confirmBox() && text().endsWith("---\nend\n## Head\nbody"), `push here, strict: whole heading moves without asking: ${J(text())}`);
+      setup(strict, "ad\nbody");
+      await here();
+      ok(confirmBox() && text() === strict, "push here, strict: part of a heading asks first");
+      await closeModals();
+      ok(text() === strict, "push here, strict: cancel changes nothing");
+      setup(strict, "## Head\nbody");
+      await pick("Push Test Target");
+      ok(confirmBox() && text() === strict && (await app.vault.read(dst)) === before, "push there, strict: asks before touching either note");
+      await closeModals();
+      ok(text() === strict && (await app.vault.read(dst)) === before, "push there, strict: cancel changes neither note");
+      lh.deleteMode = "block";
+      setup(strict, "## Head\nbody");
+      await pick("Push Test Target");
+      ok(!confirmBox() && text() === strict && (await app.vault.read(dst)) === before, "push there, strict: block changes neither note");
+      Object.assign(lh, { deleteMode: "ask", linkedOnly: true, deleteLinkedOnly: true });
+      setup(strict, "## Head\nbody");
+      await pick("Push Test Target");
+      got = await app.vault.read(dst);
+      ok(!confirmBox() && text() === "---\nstrict-headings: true\n---\nend" && got === before + "\n## Head\nbody", `push there, strict: unlinked heading moves under linked-only: ${J(got)}`);
+      Object.assign(lh, { linkedOnly: false, deleteLinkedOnly: false });
+      setup(strict, "## Head\nbody");
+      await pick("Push Test Target");
+      document.querySelector(".arvnfig-confirm-delete .mod-warning")?.click();
+      await wait(700);
+      const got2 = await app.vault.read(dst);
+      ok(text() === "---\nstrict-headings: true\n---\nend" && got2 === got + "\n## Head\nbody", `push there, strict: "Push anyway" moves it: ${J(got2)}`);
+    } finally {
+      await closeModals();
+      if (tl?.parent) tl.detach();
+      if (pl.parent) pl.detach();
+      await wait(300);
+      await app.vault.delete(src);
+      await app.vault.delete(dst);
+      if (leaf.parent) ws.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
   } catch (e) { out.push("ERROR " + e.message + " | doc=" + JSON.stringify(cm.state.doc.toString())); }
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, savedSettings);
   await closeModals();
