@@ -7,6 +7,7 @@ Personal Obsidian plugin (id `arvnfig`).
 - Sync pane position: one command; every other pane showing the focused note jumps to its scroll position and cursor (edit or reading view, any window).
 - Push selection to the bottom of this note / another note: two commands that move the selection (or the current line) to the end of a note. Respects locked headings. In notes with locked headings, links to a whole heading pushed to another note are updated (setting). Undoing a push to another note says what's left there.
 - Even out panes: one command that snaps panes to an even split. Columns win over rows: with any panes side by side, only widths change; with stacked panes only, heights do. Columns are even across the window, ribbon included, so two columns meet in the center.
+- Find options: match case, whole word, regex and preserve case buttons in Obsidian's own find and replace bar (editing views). Alt+C / W / R / P while the bar has focus (Cmd+Option on a Mac).
 - Heading-path link suggestions: after `[[#` or `[[Note#`, type words from parent headings then the heading, in order.
 
 ## Build
@@ -23,4 +24,4 @@ npm run release -- 0.1.1  # tag and publish a GitHub release (for BRAT users)
 
 In Obsidian, install BRAT, then **BRAT: Add a beta plugin for testing** and enter `euphonics/arvnfig`.
 
-Tests run inside Obsidian: see `test/obsidian-tests.js`.
+Tests run inside Obsidian: see `test/obsidian-tests.js`. Matching and replacement for the find options: `npm run test:find`.

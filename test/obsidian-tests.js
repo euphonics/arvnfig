@@ -924,6 +924,190 @@
     }
   }
 
+  // Find bar options, on Obsidian's own find and replace bar.
+  {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const savedOptions = { ...plugin().settings.findOptions };
+    const savedOn = plugin().settings.findBarOptions;
+    const setAll = (o = {}) => Object.assign(plugin().settings.findOptions, { matchCase: false, wholeWord: false, regex: false, preserveCase: false }, o);
+    const bar = leaf.view.editMode.search;
+    const button = (o) => bar.searchContainerEl.querySelector(`[data-option="${o}"]`);
+    const count = async () => { await wait(120); return bar.countEl.getText(); };
+    const find = async (q) => { bar.searchInputEl.value = q; bar.searchInputEl.dispatchEvent(new Event("input", { bubbles: true })); return count(); };
+    const setDoc = (text) => cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, selection: { anchor: 0 } });
+    const open = async () => { app.workspace.setActiveLeaf(leaf, { focus: true }); app.commands.executeCommandById("editor:open-search-replace"); await wait(200); };
+    const key = (k) => bar.searchInputEl.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: `Key${k.toUpperCase()}`, keyCode: k.toUpperCase().charCodeAt(0), altKey: true, bubbles: true, cancelable: true }));
+    try {
+      setAll();
+      plugin().settings.findBarOptions = true;
+      const text = "JOHN\nJohn met john. Johnson left.\n";
+      setDoc(text);
+      cm.dispatch({ selection: { anchor: 5, head: 9 } });
+      await open();
+      const findRow = [...bar.searchButtonContainerEl.children].map((e) => e.dataset.option ?? "");
+      const replaceRow = [...bar.replaceInputEl.nextElementSibling.children].map((e) => e.dataset.option ?? "");
+      ok(JSON.stringify(findRow) === JSON.stringify(["matchCase", "wholeWord", "regex", "", "", ""]), `find options: buttons in Obsidian's find row: ${JSON.stringify(findRow)}`);
+      ok(JSON.stringify(replaceRow) === JSON.stringify(["preserveCase", "", ""]), `find options: button in the replace row: ${JSON.stringify(replaceRow)}`);
+      ok(["matchCase", "wholeWord", "regex", "preserveCase"].every((o) => button(o).querySelector("svg")), "find options: every button has an icon");
+      ok(bar.searchInputEl.value === "John" && activeDocument.activeElement === bar.searchInputEl, `find options: selected text is filled in: ${bar.searchInputEl.value}`);
+      // One row if it fits, and never cut off
+      const width = bar.searchContainerEl.style.width;
+      const tops = () => new Set([bar.searchInputEl.parentElement, bar.searchButtonContainerEl].map((e) => Math.round(e.getBoundingClientRect().top))).size;
+      const fits = () => [...bar.searchContainerEl.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= bar.searchContainerEl.getBoundingClientRect().right + 1);
+      const rows = [];
+      for (const w of [440, 260]) {
+        Object.assign(bar.searchContainerEl.style, { width: `${w}px`, maxWidth: "none", flex: "none" });
+        await wait(100);
+        rows.push(tops(), fits());
+      }
+      Object.assign(bar.searchContainerEl.style, { width, maxWidth: "", flex: "" });
+      ok(rows.join() === "1,true,2,true", `find options: one row at 440px, two at 260px, nothing cut off: ${rows.join()}`);
+      await open();
+      ok(bar.searchContainerEl.querySelectorAll(".arvnfig-find-option").length === 4, "find options: opening again doesn't add more buttons");
+
+      cm.dispatch({ selection: { anchor: 0 } });
+      ok((await find("john")) === "1 / 4", `find options, all off: ${bar.countEl.getText()}`);
+      ok(!/indexAt|matchesChanged/.test(String(bar.cursor.replaceAll)), "find options, all off: Obsidian's own search");
+      button("matchCase").click();
+      ok((await count()) === "1 / 1" && button("matchCase").hasClass("is-active"), `find options, match case: ${bar.countEl.getText()}`);
+      ok(activeDocument.activeElement === bar.searchInputEl, "find options: focus stays in the find box");
+      ok((await plugin().loadData()).findOptions.matchCase === true, "find options: choice is saved");
+      button("matchCase").click();
+      button("wholeWord").click();
+      ok((await count()) === "1 / 3" || (await count()) === "3 / 3", `find options, whole word: ${bar.countEl.getText()}`);
+
+      // Alt+W, only with the focus in the bar
+      key("w");
+      ok((await count()).endsWith("/ 4") && !plugin().settings.findOptions.wholeWord, `find options: Alt+W turns whole word off: ${bar.countEl.getText()}`);
+      const scopeKeys = () => bar.scope.keys.filter((k) => ["C", "W", "R", "P"].includes(k.key?.toUpperCase?.())).length;
+      const inBar = scopeKeys();
+      cm.focus();
+      await wait(100);
+      ok(inBar === 4 && scopeKeys() === 0, `find options: shortcuts are off while the note has focus: ${inBar}, ${scopeKeys()}`);
+      bar.searchInputEl.focus();
+
+      // Changing an option stays on the same match
+      setAll({ matchCase: false });
+      await find("john");
+      bar.findNext();
+      bar.findNext();
+      const at = JSON.stringify(bar.cursor.current());
+      button("wholeWord").click();
+      ok(JSON.stringify(bar.cursor.current()) === at && (await count()) === "3 / 3", `find options: stays on the match: ${bar.countEl.getText()}`);
+      button("wholeWord").click();
+      ok(JSON.stringify(bar.cursor.current()) === at && (await count()) === "3 / 4", `find options: also when turned off: ${bar.countEl.getText()}`);
+
+      // Next and previous wrap around
+      setAll({ wholeWord: true });
+      await find("john");
+      const seen = [];
+      for (let i = 0; i < 4; i++) { seen.push(bar.cursor.getIndexAndCount()[0]); bar.findNext(); }
+      for (let i = 0; i < 3; i++) { bar.findPrevious(); seen.push(bar.cursor.getIndexAndCount()[0]); }
+      ok(seen.join() === "1,2,3,1,1,3,2", `find options: next and previous wrap around: ${seen.join()}`);
+
+      // Replace all with preserve case: one undo
+      setAll({ wholeWord: true, preserveCase: true });
+      await find("john");
+      bar.replaceInputEl.value = "mary";
+      bar.replaceAll();
+      ok(doc() === "MARY\nMary met mary. Johnson left.\n", `find options, preserve case, replace all: ${JSON.stringify(doc())}`);
+      ok((await count()) === "0 / 0", `find options: count updates after replace all: ${bar.countEl.getText()}`);
+      leaf.view.editor.undo();
+      ok(doc() === text, "find options: one undo brings it all back");
+
+      // Replace one at a time
+      cm.dispatch({ selection: { anchor: 0 } });
+      await find("john");
+      bar.replaceCurrentMatch();
+      ok(doc() === text.replace("JOHN", "MARY") && (await count()) === "1 / 2", `find options, replace one: ${JSON.stringify(doc())} ${bar.countEl.getText()}`);
+      bar.replaceInputEl.focus();
+      bar.findNextOrReplace();
+      ok(doc().startsWith("MARY\nMary met john."), `find options, Enter replaces: ${JSON.stringify(doc())}`);
+
+      // New text isn't matched again
+      setAll({ matchCase: true });
+      setDoc("a a a");
+      await find("a");
+      bar.replaceInputEl.value = "aa";
+      bar.replaceCurrentMatch();
+      bar.replaceCurrentMatch();
+      ok(doc() === "aa aa a", `find options: skips the text it just put in: ${doc()}`);
+
+      // The note changed: nothing wrong gets replaced
+      setDoc("one two");
+      await find("two");
+      cm.dispatch({ changes: { from: 0, insert: "new " } });
+      bar.replaceInputEl.value = "X";
+      bar.replaceCurrentMatch();
+      ok(doc() === "new one two", `find options: an out-of-date match isn't replaced: ${doc()}`);
+      bar.replaceCurrentMatch();
+      ok(doc() === "new one X", `find options: then finds it again: ${doc()}`);
+
+      // Regex
+      setAll({ regex: true });
+      setDoc("john smith\njane doe");
+      await find("(\\w+) (\\w+)");
+      bar.replaceInputEl.value = "\\U$2\\n$1";
+      bar.replaceAll();
+      ok(doc() === "SMITH\njohn\nDOE\njane", `find options, regex groups: ${JSON.stringify(doc())}`);
+      setDoc("a\nb\nc");
+      await find("^");
+      bar.replaceInputEl.value = "- ";
+      bar.replaceCurrentMatch();
+      bar.replaceCurrentMatch();
+      ok(/^(?:- a\n- b\nc|a\n- b\n- c)$/.test(doc()), `find options, regex ^, one at a time: ${JSON.stringify(doc())}`);
+      const bad = await find("(");
+      ok(bad === "0 / 0" && bar.searchInputEl.hasClass("mod-no-match") && button("regex").style.color !== "" && /Invalid/.test(button("regex").getAttribute("aria-label")),
+        `find options, invalid regex: ${bad}, ${button("regex").getAttribute("aria-label")}`);
+      bar.findNext(); bar.findPrevious(); bar.searchAll(); bar.replaceAll();
+      ok((await find("b")) === "1 / 1" && button("regex").style.color === "", "find options: the error clears once the regex is valid");
+      await find("");
+      ok(!bar.countEl.isShown() && !bar.searchInputEl.hasClass("mod-no-match"), "find options: an empty search shows no count");
+
+      // Locked headings still ask
+      setAll({ matchCase: true });
+      Object.assign(plugin().settings.lockedHeadings, { massEditMode: "ask", linkedOnly: false });
+      setDoc(body);
+      await wait(2500);
+      await find("Some");
+      bar.replaceInputEl.value = "Any";
+      bar.replaceAll();
+      await wait(300);
+      ok(doc() === body && !!document.querySelector(".arvnfig-confirm-delete"), "find options: replacing a locked heading asks first");
+      await closeModals();
+      bar.replaceCurrentMatch();
+      await wait(300);
+      ok(doc() === body && !!document.querySelector(".arvnfig-confirm-delete"), "find options: so does replacing just one");
+      await closeModals();
+
+      // Turned off, and unloaded: Obsidian's bar as it was
+      bar.hide();
+      plugin().settings.findBarOptions = false;
+      await open();
+      ok(!button("regex") && bar.editor === leaf.view.editor, "find options: setting off puts the bar back");
+      plugin().settings.findBarOptions = true;
+      await open();
+      ok(!!button("regex"), "find options: setting on adds them again");
+      const proto = Object.getPrototypeOf(bar);
+      const patched = proto.show;
+      await plugin().saveSettings();
+      await app.plugins.disablePlugin("arvnfig");
+      ok(!button("regex") && bar.editor === leaf.view.editor && proto.show !== patched && [bar.searchInputEl.parentElement, bar.replaceInputEl].every((e) => e.style.minWidth === "" && e.style.flexBasis === "" && e.parentElement.style.flexWrap === ""),
+        "find options: unloading puts the bar back");
+      ok((await find("some")) === "1 / 1", `find options: Obsidian's search works after unloading: ${bar.countEl.getText()}`);
+      await app.plugins.enablePlugin("arvnfig");
+      await wait(300);
+      ok(!!button("regex"), "find options: added to a bar that's already open");
+    } finally {
+      if (!app.plugins.plugins.arvnfig) await app.plugins.enablePlugin("arvnfig");
+      bar.hide();
+      Object.assign(plugin().settings.findOptions, savedOptions);
+      plugin().settings.findBarOptions = savedOn;
+      Object.assign(plugin().settings.lockedHeadings, savedSettings);
+      await plugin().saveSettings();
+    }
+  }
+
   } catch (e) { out.push("ERROR " + e.message + " | doc=" + JSON.stringify(cm.state.doc.toString())); }
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, savedSettings);
   await closeModals();

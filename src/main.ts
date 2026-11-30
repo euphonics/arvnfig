@@ -12,6 +12,8 @@ import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
 import { registerEvenPanes } from "./features/evenPanes";
+import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOptions";
+import type { FindOptions } from "./features/findText";
 
 interface ArvnfigSettings {
   lockedHeadings: LockedHeadingsSettings;
@@ -21,6 +23,10 @@ interface ArvnfigSettings {
   headingPathSuggest: boolean;
   /** Update links to headings pushed from a strict-headings note to another note. */
   updatePushedLinks: boolean;
+  /** Add options to Obsidian's find bar. */
+  findBarOptions: boolean;
+  /** Which of those options are on. */
+  findOptions: FindOptions;
 }
 
 const DEFAULT_SETTINGS: ArvnfigSettings = {
@@ -28,6 +34,8 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   renameLinks: true,
   headingPathSuggest: true,
   updatePushedLinks: true,
+  findBarOptions: true,
+  findOptions: DEFAULT_FIND_OPTIONS,
 };
 
 export default class ArvnfigPlugin extends Plugin {
@@ -43,6 +51,12 @@ export default class ArvnfigPlugin extends Plugin {
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
     registerEvenPanes(this);
+    registerFindOptions(
+      this,
+      () => this.settings.findBarOptions,
+      () => this.settings.findOptions,
+      () => void this.saveSettings(),
+    );
 
     this.addCommand({
       id: "toggle-strict-headings",
@@ -80,6 +94,7 @@ export default class ArvnfigPlugin extends Plugin {
       ...DEFAULT_SETTINGS,
       ...data,
       lockedHeadings: { ...DEFAULT_LOCKED_HEADINGS, ...(data.lockedHeadings ?? {}) },
+      findOptions: { ...DEFAULT_FIND_OPTIONS, ...(data.findOptions ?? {}) },
     };
   }
 
@@ -174,5 +189,12 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Update links when you push a heading to another note")
       .setDesc("In notes with locked headings, links to a whole heading you push to another note are changed to point there. If any link can't be updated, the delete setting above decides (ask first, block or allow). Off: links aren't changed.")
       .addToggle((t) => t.setValue(this.plugin.settings.updatePushedLinks).onChange(async (v) => { this.plugin.settings.updatePushedLinks = v; await save(); }));
+
+    new Setting(containerEl).setName("Find and replace").setHeading();
+
+    new Setting(containerEl)
+      .setName("Add options to Obsidian's find bar")
+      .setDesc("Adds match case, whole word and regular expression, plus preserve case when replacing. Editing views only, not reading view. Takes effect the next time you open the bar.")
+      .addToggle((t) => t.setValue(this.plugin.settings.findBarOptions).onChange(async (v) => { this.plugin.settings.findBarOptions = v; await save(); }));
   }
 }
