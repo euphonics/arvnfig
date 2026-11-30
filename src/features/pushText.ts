@@ -60,7 +60,7 @@ function showUndoNotice(app: App, push: Pushed, back: boolean): void {
 }
 
 /** Where the note's body starts (after the properties, which never move). */
-function bodyStart(doc: Text): number {
+export function bodyStart(doc: Text): number {
   if (doc.line(1).text !== "---") return 0;
   for (let n = 2; n <= doc.lines; n++) {
     const line = doc.line(n);

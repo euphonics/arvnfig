@@ -1108,6 +1108,145 @@
     }
   }
 
+  // Copy as rich text / clean text. The clipboard is stood in for, except once.
+  {
+    const clip = navigator.clipboard;
+    const got = {};
+    const standIn = () => {
+      clip.write = async ([item]) => { for (const t of item.types) got[t] = await (await item.getType(t)).text(); };
+      clip.writeText = async (t) => { got["text/plain"] = t; };
+    };
+    // Text first, then the selection: Live Preview keeps a selection out of
+    // the properties, and in one step it goes by the old text's properties.
+    const put = async (text, from = 0, to = from) => {
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, selection: { anchor: 0 } });
+      await wait(100);
+      cm.dispatch({ selection: { anchor: from, head: to } });
+    };
+    const run = async (id) => {
+      for (const t of Object.keys(got)) delete got[t];
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      app.commands.executeCommandById(`arvnfig:copy-as-${id}-text`);
+      for (let i = 0; i < 80 && got["text/plain"] === undefined; i++) await wait(25);
+      await wait(50);
+      return { html: got["text/html"], text: got["text/plain"] };
+    };
+    /** Copy `selected` (or everything) out of `text`. */
+    const copy = async (id, text, selected = "") => {
+      const from = selected ? text.indexOf(selected) : 0;
+      await put(text, from, from + selected.length);
+      return run(id);
+    };
+    const same = (a, b, name) => ok(a === b, `${name}: ${JSON.stringify(a)}`);
+    const image = "Copy Test Image.png";
+    const oldImage = app.vault.getAbstractFileByPath(image);
+    if (oldImage) await app.vault.delete(oldImage);
+    try {
+      standIn();
+      const example = "this would be copied [[this would not be copied|but this would]] this would be copied";
+      let c = await copy("clean", example, example);
+      same(c.text, "this would be copied but this would this would be copied", "clean text: alias, not target");
+      ok(c.html === undefined, "clean text: no HTML on the clipboard");
+
+      const note = "---\nstrict-headings: true\n---\n# Head\nSome **bold** [link](https://example.com).\n";
+      c = await copy("clean", note);
+      same(c.text, "Head\nSome bold link.\n", "clean text: nothing selected copies the note without properties");
+      ok(doc() === note, "clean text: the note doesn't change");
+      await put(note, 0, note.length);
+      c = await run("clean");
+      same(c.text, "Head\nSome bold link.\n", "clean text: selecting everything leaves out the properties too");
+
+      c = await copy("rich", note);
+      same(c.html.replace(/\n/g, ""), '<h1>Head</h1><p>Some <strong>bold</strong> <a href="https://example.com">link</a>.</p>', "rich text: heading, bold and link");
+      same(c.text, "Head\nSome bold link.\n", "rich text: clean text for apps without rich text");
+      ok(doc() === note, "rich text: the note doesn't change");
+
+      c = await copy("rich", "One **two** three", " **two** ");
+      same(c.html, "<span> <strong>two</strong> </span>", "rich text: part of a line isn't its own paragraph");
+      c = await copy("rich", "a\n## Title here\nb", "Title here");
+      same(c.html, "<h2>Title here</h2>", "rich text: a whole heading without its #s is still a heading");
+      c = await copy("rich", "a\n## Title here\nb", "Title");
+      same(c.html, "<span>Title</span>", "rich text: part of a heading isn't a heading");
+      c = await copy("rich", "- first item\n- second\n- third", "item\n- second");
+      same(c.html.replace(/\n/g, ""), "<ul><li>item</li><li>second</li></ul>", "rich text: starts in the middle of a list item");
+      c = await copy("rich", "- a\n\t- b\n\t\t- c\n\t- d\n- e", "\t- b\n\t\t- c\n\t- d");
+      same(c.html.replace(/\n/g, ""), "<ul><li>b<ul><li>c</li></ul></li><li>d</li></ul>", "rich text: nested items aren't a code block");
+      c = await copy("rich", "```js\nlet **a** = 1;\nlet b;\n```\nafter **x**", "let b;\n```\nafter **x**");
+      same(c.html.replace(/\n/g, ""), "<pre><code>let b;</code></pre><p>after <strong>x</strong></p>", "rich text: starts inside a code block");
+      c = await copy("clean", "```js\nlet **a** = 1;\nlet b;\n```\nafter **x**", "**a** = 1;\nlet b;\n```\nafter **x**");
+      same(c.text, "**a** = 1;\nlet b;\n\nafter x".replace("\n\n", "\n"), "clean text: starts inside a code block");
+
+      await put("**a** b **c**");
+      leaf.view.editor.setSelections([[0, 5], [8, 13]].map(([a, b]) => ({ anchor: { line: 0, ch: a }, head: { line: 0, ch: b } })));
+      c = await run("clean");
+      same(c.text, "a\nc", "clean text: several selections");
+
+      c = await copy("rich", "[[Note|alias]] [[Note]] #tag ==hi== $x_1 * y_2$ and $5\n\n$$\na_1 < b\n$$\n\n- [ ] todo\n- [x] done");
+      ok(!/href|class=|data-|app:/.test(c.html) && /<p>alias Note #tag <span style="[^"]*">hi<\/span> x_1 \* y_2 and \$5<\/p>/.test(c.html)
+        && /<pre><code>a_1 &lt; b\n<\/code><\/pre>/.test(c.html) && /☐ todo/.test(c.html) && /☑ done/.test(c.html),
+        `rich text: links to notes, highlight, math and checkboxes: ${JSON.stringify(c.html)}`);
+
+      c = await copy("rich", "```dataview\nLIST\n```\n\nNote[^1] and[^2]\n\n[^1]: The note");
+      ok(/<pre><code>LIST\n<\/code><\/pre>/.test(c.html) && /Note<sup>\[1\]<\/sup> and<\/p>/.test(c.html) && /The note/.test(c.html) && !/↩/.test(c.html),
+        `rich text: queries aren't run, footnotes: ${JSON.stringify(c.html)}`);
+
+      c = await copy("rich", "<a href=\"javascript:alert(1)\" onclick=\"x()\">x</a> <img src=\"app://local/x.png\"> <script>1</script>[f](file:///c:/x)");
+      ok(!/javascript|onclick|app:|script|file:/.test(c.html), `rich text: nothing unsafe or private: ${JSON.stringify(c.html)}`);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 4;
+      const png = await new Promise((r) => canvas.toBlob(r, "image/png"));
+      await app.vault.createBinary(image, await png.arrayBuffer());
+      await wait(500);
+      c = await copy("rich", `![[${image}|50]] ![[missing.png]] ![[Some Note|the note]]`);
+      ok(/<img src="data:image\/png;base64,[^"]+" [^>]*width="50">/.test(c.html) && (c.html.match(/<img/g) ?? []).length === 1 && /the note/.test(c.html),
+        `rich text: an image from the vault: ${JSON.stringify(c.html.replace(/base64,[^"]+/, "base64,..."))}`);
+      ok([...document.querySelectorAll(".notice")].some((n) => /Left out 1 image/.test(n.textContent)), "rich text: says an image was left out");
+      same(c.text.trim(), "the note", "rich text: plain version of images and embeds");
+
+      for (const t of Object.keys(got)) delete got[t];
+      await put("---\na: 1\n---\n");
+      app.commands.executeCommandById("arvnfig:copy-as-rich-text");
+      app.commands.executeCommandById("arvnfig:copy-as-clean-text");
+      await wait(400);
+      ok(Object.keys(got).length === 0 && [...document.querySelectorAll(".notice")].some((n) => /no text to copy/.test(n.textContent)), "copy: nothing but properties copies nothing");
+
+      // Once for real, with the clipboard put back (unless it
+      // holds something else, such as an image). Nothing can be read from it while the
+      // PC is locked, so then there would be nothing to put back.
+      delete clip.write;
+      delete clip.writeText;
+      const { clipboard } = require("electron");
+      const formats = clipboard.availableFormats();
+      if (formats.length > 0 && formats.every((x) => /^text\/(plain|html|rtf)$/.test(x))) {
+        const old = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF() };
+        try {
+          await put("# Real\n**bold** [l](https://example.com)");
+          win?.focus();
+          app.workspace.setActiveLeaf(leaf, { focus: true });
+          app.commands.executeCommandById("arvnfig:copy-as-rich-text");
+          await wait(800);
+          const html = clipboard.readHTML();
+          ok(/<h1[^>]*>Real<\/h1>/.test(html) && /<strong[^>]*>bold<\/strong>/.test(html) && /<a href="https:\/\/example.com\/?"/.test(html) && clipboard.readText().replace(/\r/g, "") === "Real\nbold l",
+            `rich text, real clipboard: ${JSON.stringify(html.slice(0, 300))} ${JSON.stringify(clipboard.readText())}`);
+          app.commands.executeCommandById("arvnfig:copy-as-clean-text");
+          await wait(400);
+          ok(clipboard.readText().replace(/\r/g, "") === "Real\nbold l" && clipboard.readHTML() === "", "clean text, real clipboard: text only");
+        } finally {
+          const back = Object.fromEntries(Object.entries(old).filter(([, v]) => v));
+          if (Object.keys(back).length > 0) clipboard.write(back);
+        }
+      } else {
+        out.push(`SKIP copy, real clipboard: it ${formats.length > 0 ? `holds ${formats.join(", ")}` : "is empty, or the PC is locked"}`);
+      }
+    } finally {
+      delete clip.write;
+      delete clip.writeText;
+      const f2 = app.vault.getAbstractFileByPath(image);
+      if (f2) await app.vault.delete(f2);
+    }
+  }
+
   } catch (e) { out.push("ERROR " + e.message + " | doc=" + JSON.stringify(cm.state.doc.toString())); }
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, savedSettings);
   await closeModals();

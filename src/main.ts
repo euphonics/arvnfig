@@ -12,6 +12,7 @@ import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
 import { registerEvenPanes } from "./features/evenPanes";
+import { registerCopyText } from "./features/copyText";
 import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOptions";
 import type { FindOptions } from "./features/findText";
 
@@ -51,6 +52,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
     registerEvenPanes(this);
+    registerCopyText(this);
     registerFindOptions(
       this,
       () => this.settings.findBarOptions,
