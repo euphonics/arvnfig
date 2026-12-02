@@ -1,5 +1,5 @@
 // Tests for src/features/cleanText.ts. Run with: npm run test:clean
-import { cleanText } from "../.test-build/cleanText.js";
+import { withMarks, cleanText } from "../.test-build/cleanText.js";
 
 const r = String.raw;
 let failed = 0;
@@ -166,6 +166,37 @@ for (const s of ["[", "*a ", "**a", "`a ", "<a ", "$a ", "![[", "_a_", "[a](", "
   const ms = performance.now() - start;
   if (ms > 1500) { failed++; console.log(`FAIL slow: ${JSON.stringify(s)} x 3000: ${Math.round(ms)} ms`); } else passed++;
 }
+
+// Marks a selection leaves out are added back.
+const sel = (line, part, want, nth = 0) => {
+  let from = -1;
+  for (let k = 0; k <= nth; k++) from = line.indexOf(part, from + 1);
+  const m = withMarks(line, from, from + part.length);
+  const got = m.before + line.slice(m.from, m.to) + m.after;
+  if (got === want) passed++;
+  else { failed++; console.log(`FAIL marks: ${JSON.stringify([line, part])}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`); }
+};
+sel("Plain ==highlighted words== end", "highlighted words", "==highlighted words==");
+sel("Plain ==highlighted words== end", "ghlighted wor", "==ghlighted wor==");
+sel("Plain ==highlighted words== end", "words== end", "==words== end");
+sel("Plain ==highlighted words== end", "Plain ==high", "Plain ==high==");
+sel("Plain ==highlighted words== end", "=highlighted", "==highlighted==");
+sel("Plain ==highlighted words== end", "words=", "==words==");
+sel("Plain ==highlighted words== end", "Plain ==highlighted words== end", "Plain ==highlighted words== end");
+sel("Plain ==highlighted words== end", "ain", "ain");
+sel("a **bold ==both== x** b", "both", "**==both==**");
+sel("a **bold ==both== x** b", "ld ==bo", "**ld ==bo==**");
+sel("a *it* and _it_ ~~gone~~ `code`", "t", "*t*");
+sel("a *it* and _it_ ~~gone~~ `code`", "t", "_t_", 1);
+sel("a *it* and _it_ ~~gone~~ `code`", "on", "~~on~~");
+sel("a *it* and _it_ ~~gone~~ `code`", "od", "`od`");
+sel("***both***", "bot", "***bot***");
+sel("2 * 3 * 4 and a == b", "3", "3");
+sel("[[Note|**bold** alias]] x", "old", "old");
+sel("`==not== a mark`", "not", "`not`");
+// Marks are matched within one line, so a highlight left open at its end gets none.
+const multi = withMarks("first ==start of", 8, 16);
+if (multi.before === "" && multi.after === "") passed++; else { failed++; console.log("FAIL marks: unclosed on its line", multi); }
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

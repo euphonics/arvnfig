@@ -288,6 +288,18 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Images")
       .setDesc("On: images from the vault (up to 10 MB) and the web are copied in. Off: left out.")
       .addToggle((t) => t.setValue(rich.images).onChange(async (v) => { rich.images = v; await save(); }));
+    const quotes = new Setting(containerEl)
+      .setName("Quotes")
+      .setDesc("How > quotes look. Any of these can be on; with none, a quote looks like other text. Callouts aren't changed.");
+    for (const [key, label] of [["quoteItalic", "Italics"], ["quoteIndent", "Indent"], ["quoteBold", "Bold"]] as const) {
+      const box = quotes.controlEl.createEl("label", { cls: "arvnfig-quote-option" });
+      box.style.marginLeft = "12px";
+      const input = box.createEl("input", { type: "checkbox" });
+      input.checked = rich[key];
+      input.dataset.option = key;
+      input.addEventListener("change", async () => { rich[key] = input.checked; await save(); });
+      box.appendText(` ${label}`);
+    }
 
     new Setting(containerEl)
       .setName("Reset copy settings")

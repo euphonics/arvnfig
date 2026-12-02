@@ -10,7 +10,7 @@ import { Component, MarkdownRenderer, Notice, arrayBufferToBase64, getLinkpath }
 import type { App, Editor, Plugin, TFile } from "obsidian";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { cleanText, closesFence, linkText, openingFence, type CleanOptions } from "./cleanText";
+import { cleanText, closesFence, linkText, openingFence, withMarks, type CleanOptions } from "./cleanText";
 import { bodyStart } from "./pushText";
 import { inCodeOrFrontmatter, regionsOf } from "./regions";
 
@@ -26,11 +26,45 @@ export interface RichOptions {
   tags: "keep" | "remove";
   /** Images from the vault and the web are copied in */
   images: boolean;
+  /** How > quotes look: any of italics, an indent and bold */
+  quoteItalic: boolean;
+  quoteIndent: boolean;
+  quoteBold: boolean;
 }
 
 export const DEFAULT_RICH: RichOptions = {
   noteLinks: "text", checkboxes: "symbols", highlightColor: true, tags: "keep", images: true,
+  quoteItalic: true, quoteIndent: false, quoteBold: false,
 };
+
+/**
+ * Put the words in `el` in italics or bold, a run of text at a time: other
+ * apps take those from <em> and <strong> more reliably than from a style on
+ * a block. Code is left as it is.
+ */
+function styleWords(el: HTMLElement, italic: boolean, bold: boolean): void {
+  if (!italic && !bold) return;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n as Text;
+    if (t.data.trim() !== "" && !t.parentElement?.closest("pre, code")) texts.push(t);
+  }
+  for (const t of texts) {
+    let wrapped: Node = t.cloneNode();
+    if (bold && !t.parentElement?.closest("strong, b")) {
+      const s = document.createElement("strong");
+      s.appendChild(wrapped);
+      wrapped = s;
+    }
+    if (italic && !t.parentElement?.closest("em, i")) {
+      const e = document.createElement("em");
+      e.appendChild(wrapped);
+      wrapped = e;
+    }
+    t.replaceWith(wrapped);
+  }
+}
 
 interface Picked {
   md: string;
@@ -44,16 +78,25 @@ interface Picked {
 const LINE_MARKUP = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?(?:#{1,6}[ \t]+)?/;
 
 /** One selected range as Markdown that makes sense on its own. */
-function rangeText(state: EditorState, from: number, to: number): { md: string; inline: boolean } {
+function rangeText(state: EditorState, start: number, end: number): { md: string; inline: boolean } {
   const doc = state.doc;
-  const line = doc.lineAt(from);
-  const text = doc.sliceString(from, to);
-  if (from >= bodyStart(doc) && inCodeOrFrontmatter(doc, line.number)) {
+  const line = doc.lineAt(start);
+  if (start >= bodyStart(doc) && inCodeOrFrontmatter(doc, line.number)) {
     // It starts inside a code block: put back the line that opened it.
     const region = regionsOf(doc).find(([a, b]) => line.from >= a && line.from <= b);
     const open = region && openingFence(doc.lineAt(region[0] - 1).text);
+    const text = doc.sliceString(start, end);
     return { md: open ? `${open.fence}\n${text}` : text, inline: false };
   }
+  // Starting or ending inside **bold**, ==highlight== and the like: add the
+  // marks the selection leaves out (Live Preview hides them).
+  const lastLine = doc.lineAt(end);
+  const first = withMarks(line.text, start - line.from, Math.min(end, line.to) - line.from);
+  const last = lastLine.number === line.number ? first : withMarks(lastLine.text, 0, end - lastLine.from);
+  const from = line.from + first.from;
+  const to = lastLine.from + last.to;
+  const marked = (md: string) => first.before + md + last.after;
+  const text = marked(doc.sliceString(from, to));
   const markup = LINE_MARKUP.exec(line.text)?.[0] ?? "";
   const wordsFrom = line.from + markup.length;
   const severalLines = to > line.to;
@@ -61,7 +104,7 @@ function rangeText(state: EditorState, from: number, to: number): { md: string; 
   // if several lines are selected, the first is still a list item, quote, etc.
   const wholeHeading = from === wordsFrom && to === line.to && /#[ \t]+$/.test(markup);
   if (from > line.from && (wholeHeading || severalLines) && markup !== "") {
-    return { md: markup + doc.sliceString(Math.max(from, wordsFrom), to), inline: false };
+    return { md: markup + marked(doc.sliceString(Math.max(from, wordsFrom), to)), inline: false };
   }
   return { md: text, inline: !severalLines && (from > line.from || to < line.to) };
 }
@@ -206,6 +249,13 @@ class HtmlCleaner {
       }
     }
     if (el.matches(".callout")) { await this.children(el, add("blockquote")); return; }
+    if (el.tagName === "BLOCKQUOTE") {
+      // An indent is what <blockquote> looks like in other apps.
+      const quote = add(this.opts.quoteIndent ? "blockquote" : "div");
+      await this.children(el, quote);
+      styleWords(quote, this.opts.quoteItalic, this.opts.quoteBold);
+      return;
+    }
     if (el.matches(".callout-title")) { await this.children(el, add("p").appendChild(document.createElement("strong"))); return; }
     if (!KEEP.has(el.tagName)) { await this.children(el, to); return; }
 

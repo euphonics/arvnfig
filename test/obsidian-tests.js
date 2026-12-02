@@ -1232,6 +1232,37 @@
       ok(!/[☐☑]|\[ \]/.test(c.html) && /todo/.test(c.html), `rich text settings: checkboxes removed: ${JSON.stringify(c.html)}`);
       Object.assign(rs, savedRich);
 
+      // Live Preview hides ==, ** and the like, so a selection can leave them out.
+      c = await copy("rich", "Plain ==highlighted words== and **bold ==both==**.", "highlighted words");
+      ok(/^<span><span style="background-color[^"]*">highlighted words<\/span><\/span>$/.test(c.html), `rich text: highlighted words selected without their == stay highlighted: ${JSON.stringify(c.html)}`);
+      c = await copy("rich", "Plain ==highlighted words== and **bold ==both==**.", "ted words== and **bo");
+      ok(/<span style="[^"]*">ted words<\/span> and <strong>bo<\/strong>/.test(c.html) && !/==|\*\*/.test(c.html), `rich text: starts in a highlight, ends in bold: ${JSON.stringify(c.html)}`);
+      c = await copy("clean", "Plain ==highlighted words== end", "words== end");
+      same(c.text, "words end", "clean text: no stray == when the selection starts in a highlight");
+      c = await copy("rich", "a\n- one ==two\nthree== four", "two\nthree");
+      ok(!/==/.test(c.html), `rich text: a highlight over two lines leaves no == behind: ${JSON.stringify(c.html)}`);
+
+      // Quotes: italics by default; indent and bold are options.
+      const quote = "> my **text**\n> line two\n\nafter";
+      c = await copy("rich", quote);
+      ok(/^<div><p><em>my <\/em><strong><em>text<\/em><\/strong><br><em>line two<\/em><\/p><\/div><p>after<\/p>$/.test(c.html.replace(/\s*\n\s*/g, "")), `rich text: a quote is in italics, not indented: ${JSON.stringify(c.html)}`);
+      Object.assign(rs, { quoteItalic: false, quoteIndent: true, quoteBold: true });
+      c = await copy("rich", "> my *text*\n\n```\n> not a quote\n```\n\n> code `x`");
+      ok(/^<blockquote><p><strong>my <\/strong><em><strong>text<\/strong><\/em><\/p><\/blockquote>/.test(c.html.replace(/\s*\n\s*/g, "")) && /<pre><code>&gt; not a quote/.test(c.html) && /<strong>code <\/strong><code>x<\/code>/.test(c.html),
+        `rich text: quote indented and bold, code left as it is: ${JSON.stringify(c.html)}`);
+      Object.assign(rs, { quoteItalic: false, quoteIndent: false, quoteBold: false });
+      c = await copy("rich", "> plain");
+      same(c.html.replace(/\s+/g, ""), "<div><p>plain</p></div>", "rich text: a quote with every option off");
+      c = await copy("rich", "> [!note] Title\n> Body");
+      ok(/^<blockquote><p><strong>Title<\/strong><\/p>/.test(c.html), `rich text: callouts aren't changed by the quote settings: ${JSON.stringify(c.html)}`);
+      Object.assign(rs, savedRich);
+      app.setting.open();
+      app.setting.openTabById("arvnfig");
+      await wait(800);
+      const boxes = [...(app.setting.activeTab?.containerEl.querySelectorAll(".arvnfig-quote-option input") ?? [])].map((b) => `${b.dataset.option}:${b.checked}`);
+      app.setting.close();
+      same(boxes.join(), "quoteItalic:true,quoteIndent:false,quoteBold:false", "rich text: the quote checkboxes in settings, italics on by default");
+
       for (const t of Object.keys(got)) delete got[t];
       await put("---\na: 1\n---\n");
       app.commands.executeCommandById("arvnfig:copy-as-rich-text");
@@ -1246,7 +1277,11 @@
       delete clip.writeText;
       const { clipboard } = require("electron");
       const formats = clipboard.availableFormats();
-      if (formats.length > 0 && formats.every((x) => /^text\/(plain|html|rtf)$/.test(x))) {
+      win?.focus();
+      await wait(200);
+      // The browser only lets a focused window write to the clipboard.
+      const focused = document.hasFocus();
+      if (focused && formats.length > 0 && formats.every((x) => /^text\/(plain|html|rtf)$/.test(x))) {
         const old = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF() };
         try {
           await put("# Real\n**bold** [l](https://example.com)");
@@ -1256,7 +1291,7 @@
           await wait(800);
           const html = clipboard.readHTML();
           ok(/<h1[^>]*>Real<\/h1>/.test(html) && /<strong[^>]*>bold<\/strong>/.test(html) && /<a href="https:\/\/example.com\/?"/.test(html) && clipboard.readText().replace(/\r/g, "") === "Real\nbold l",
-            `rich text, real clipboard: ${JSON.stringify(html.slice(0, 300))} ${JSON.stringify(clipboard.readText())}`);
+            "rich text, real clipboard: heading, bold, link and clean text (what was there isn't shown)");
           app.commands.executeCommandById("arvnfig:copy-as-clean-text");
           await wait(400);
           ok(clipboard.readText().replace(/\r/g, "") === "Real\nbold l" && clipboard.readHTML() === "", "clean text, real clipboard: text only");
@@ -1265,7 +1300,7 @@
           if (Object.keys(back).length > 0) clipboard.write(back);
         }
       } else {
-        out.push(`SKIP copy, real clipboard: it ${formats.length > 0 ? `holds ${formats.join(", ")}` : "is empty, or the PC is locked"}`);
+        out.push(`SKIP copy, real clipboard: ${!focused ? "the Dev window doesn't have the focus" : formats.length > 0 ? `it holds ${formats.join(", ")}` : "it's empty, or the PC is locked"}`);
       }
     } finally {
       Object.assign(plugin().settings.copyClean, savedClean);

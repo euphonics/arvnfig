@@ -217,13 +217,22 @@ function linkUrl(target: string): string {
 
 type Token =
   | { text: string }
-  | { mark: string; left: number; size: number; open: boolean; close: boolean; kept?: number };
+  | { mark: string; left: number; size: number; open: boolean; close: boolean; kept?: number; pos: number };
+
+/** A pair of inline marks, such as == and ==, as [start, end) offsets. */
+export interface MarkPair { open: [number, number]; close: [number, number] }
 
 /**
  * Take the markup out of a paragraph, heading or table cell. `targets` are the
- * labels of reference links ([label]: url) in lower case.
+ * labels of reference links ([label]: url) in lower case. `found` collects
+ * where the pairs of marks are (not those inside link text).
  */
-export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(), opts: CleanOptions = DEFAULT_CLEAN): string {
+export function cleanInline(
+  s: string,
+  targets: ReadonlySet<string> = new Set(),
+  opts: CleanOptions = DEFAULT_CLEAN,
+  found?: MarkPair[],
+): string {
   const tokens: Token[] = [];
   const add = (text: string) => {
     const last = tokens[tokens.length - 1];
@@ -253,7 +262,11 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(),
     if (c === "`") {
       const run = (eat(/`+/y) as RegExpExecArray)[0];
       const span = codeSpan(s, i - run.length, run);
-      if (span) { add(opts.inlineCode ? span.text : s.slice(i - run.length, span.end)); i = span.end; }
+      if (span) {
+        found?.push({ open: [i - run.length, i], close: [span.end - run.length, span.end] });
+        add(opts.inlineCode ? span.text : s.slice(i - run.length, span.end));
+        i = span.end;
+      }
       else add(run);
       continue;
     }
@@ -345,6 +358,7 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(),
       const mark = c;
       tokens.push({
         mark,
+        pos: i - m[0].length,
         left: m[0].length,
         size: m[0].length,
         open: mark === "_" ? left && (!right || punctuation(before)) : !space(after),
@@ -368,8 +382,12 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(),
         && (opener.size % 3 !== 0 || closer.size % 3 !== 0);
       if (oddMatch) continue;
       const used = opener.left >= 2 && closer.left >= 2 ? 2 : 1;
+      // An opener gives up its innermost marks, a closer its first.
+      const closeAt = closer.pos + closer.size - closer.left;
       opener.left -= used;
       closer.left -= used;
+      const openAt = opener.pos + opener.left;
+      found?.push({ open: [openAt, openAt + used], close: [closeAt, closeAt + used] });
       // Kinds of markup the options keep are put back as typed.
       const keep = closer.mark === "~" ? !opts.strikethrough : closer.mark === "=" ? !opts.highlight
         : used === 2 ? !opts.bold : !opts.italic;
@@ -383,6 +401,37 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(),
     }
   }
   return tokens.map((t) => ("text" in t ? t.text : t.mark.repeat(t.left + (t.kept ?? 0)))).join("");
+}
+
+/**
+ * A selection of part of one line, with the marks it needs to keep its look:
+ * selecting the words of a ==highlight== (Live Preview hides the ==) gets
+ * them back. `from` and `to` are offsets in the line. A selection that starts
+ * or ends inside a mark is widened to take all of it.
+ */
+export function withMarks(line: string, from: number, to: number): { from: number; to: number; before: string; after: string } {
+  const pairs: MarkPair[] = [];
+  cleanInline(line, new Set(), DEFAULT_CLEAN, pairs);
+  let a = from;
+  let b = to;
+  const inside = (p: number, [x, y]: [number, number]) => x < p && p < y;
+  for (const { open, close } of pairs) {
+    if (inside(a, open)) a = open[0];
+    if (inside(a, close)) a = close[1];
+    if (inside(b, open)) b = open[0];
+    if (inside(b, close)) b = close[1];
+  }
+  const text = ([x, y]: [number, number]) => line.slice(x, y);
+  // Outer marks first at the start, inner ones first at the end.
+  const before = pairs
+    .filter(({ open, close }) => open[1] <= a && a < close[0] && b > a)
+    .sort((p, q) => p.open[0] - q.open[0])
+    .map((p) => text(p.open)).join("");
+  const after = pairs
+    .filter(({ open, close }) => open[1] < b && b <= close[0] && b > a)
+    .sort((p, q) => p.close[0] - q.close[0])
+    .map((p) => text(p.close)).join("");
+  return { from: a, to: b, before, after };
 }
 
 /** A table row's cells. In a table, a | inside a link is written \|. */
