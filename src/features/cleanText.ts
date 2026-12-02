@@ -4,6 +4,60 @@
 // Pure: no Obsidian imports, so it can be tested on its own.
 
 /**
+ * What clean text removes. Each switch is on (true) to remove that markup, off
+ * to keep it as typed.
+ */
+export interface CleanOptions {
+  /** **bold** and __bold__ markers */
+  bold: boolean;
+  /** *italic* and _italic_ markers */
+  italic: boolean;
+  /** ~~strikethrough~~ markers */
+  strikethrough: boolean;
+  /** ==highlight== markers */
+  highlight: boolean;
+  /** `code` backticks */
+  inlineCode: boolean;
+  /** ``` fences around code blocks (the code itself always stays) */
+  codeFences: boolean;
+  /** # heading markers */
+  headings: boolean;
+  /** [[wikilinks]] and ![[embeds]]: keep the alias or note name */
+  wikilinks: boolean;
+  /** [text](url): "text", "text (url)", or keep as written */
+  links: "text" | "text-url" | "keep";
+  /** - * + bullets */
+  bullets: boolean;
+  /** 1. 2. numbers */
+  numbers: boolean;
+  /** [ ] [x] checkboxes */
+  checkboxes: boolean;
+  /** > quote marks */
+  quotes: boolean;
+  /** [!note] callout types (the title stays) */
+  callouts: boolean;
+  /** Tables: cells separated by tabs (off: keep the | pipes) */
+  tables: boolean;
+  /** --- horizontal rules */
+  rules: boolean;
+  /** %%comments%% and <!-- comments --> (removed with their text) */
+  comments: boolean;
+  /** [^1] footnote numbers and markers */
+  footnotes: boolean;
+  /** $ and $$ around math */
+  math: boolean;
+  /** #tags: keep, remove the #, or remove the whole tag */
+  tags: "keep" | "hash" | "remove";
+}
+
+export const DEFAULT_CLEAN: CleanOptions = {
+  bold: true, italic: true, strikethrough: true, highlight: true, inlineCode: true, codeFences: true,
+  headings: true, wikilinks: true, links: "text", bullets: true, numbers: false, checkboxes: true,
+  quotes: true, callouts: true, tables: true, rules: true, comments: true, footnotes: true, math: true,
+  tags: "keep",
+};
+
+/**
  * Stands for a removed comment or image, so a line that held nothing else goes
  * too. Not a real character, so notes don't have it.
  */
@@ -15,7 +69,7 @@ const FENCE = /^(`{3,}(?!.*`)|~{3,})/;
 const QUOTE = /^ {0,3}>[ \t]?/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
-const LIST = /^([ \t]*)([-*+]|\d+[.)])(?:[ \t]+|$)(?:\[.\](?:[ \t]+|$))?/;
+const LIST = /^([ \t]*)([-*+]|\d+[.)])(?:[ \t]+|$)(?:(\[.\])(?:[ \t]+|$))?/;
 const TABLE_RULE = /^[ \t]*(?:\|[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?|:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?)[ \t]*$/;
 const TABLE_ROW = /^[ \t]*\|.*\|[ \t]*$/;
 const LINK_TARGET = /^ {0,3}\[([^\]^][^\]]*)\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/;
@@ -37,7 +91,7 @@ export function closesFence(line: string, fence: string): boolean {
 interface Line { text: string; code: boolean }
 
 /** Split into lines, take out code fences and comments, and mark the code. */
-function splitLines(md: string): Line[] {
+function splitLines(md: string, opts: CleanOptions): Line[] {
   const out: Line[] = [];
   let text = "";
   let i = 0;
@@ -54,14 +108,16 @@ function splitLines(md: string): Line[] {
         const quotes = (open.prefix.match(/>/g) ?? []).length;
         const indent = open.prefix.replace(/^.*>[ \t]?/, "").length;
         const inner = new RegExp(`^(?:[ \\t]*>[ \\t]?){0,${quotes}}[ \\t]{0,${indent}}`);
+        if (!opts.codeFences) out.push({ text: lineAt(i), code: true });
         i += lineAt(i).length + 1;
+        let closing: string | null = null;
         while (i < md.length) {
           const line = lineAt(i);
           i += line.length + 1;
-          if (closesFence(line, open.fence)) break;
-          out.push({ text: line.replace(inner, ""), code: true });
+          if (closesFence(line, open.fence)) { closing = line; break; }
+          out.push({ text: opts.codeFences ? line.replace(inner, "") : line, code: true });
         }
-        out.push({ text: REMOVED, code: false });
+        out.push(!opts.codeFences && closing !== null ? { text: closing, code: true } : { text: REMOVED, code: false });
         // A line break after the closing fence starts one more line.
         if (i > md.length) return out;
         lineStart = true;
@@ -87,7 +143,7 @@ function splitLines(md: string): Line[] {
     }
     // Comments can run over several lines. Unclosed ones stay, so no text is lost.
     const [open, close] = md.startsWith("%%", i) ? ["%%", "%%"] : md.startsWith("<!--", i) ? ["<!--", "-->"] : ["", ""];
-    const end = open ? md.indexOf(close, i + open.length) : -1;
+    const end = open && opts.comments ? md.indexOf(close, i + open.length) : -1;
     if (end >= 0) {
       text += REMOVED;
       i = end + close.length;
@@ -152,22 +208,29 @@ function closeTarget(s: string, i: number): number {
   return m ? i + m[0].length : -1;
 }
 
+/** The URL in a link's "(url "title")", without its title or <>. */
+function linkUrl(target: string): string {
+  const t = target.trim();
+  const url = t.startsWith("<") ? t.slice(1, t.indexOf(">")) : t.split(/[ \t\n]+/)[0];
+  try { return decodeURI(url); } catch { return url; }
+}
+
 type Token =
   | { text: string }
-  | { mark: string; left: number; size: number; open: boolean; close: boolean };
+  | { mark: string; left: number; size: number; open: boolean; close: boolean; kept?: number };
 
 /**
  * Take the markup out of a paragraph, heading or table cell. `targets` are the
  * labels of reference links ([label]: url) in lower case.
  */
-export function cleanInline(s: string, targets: ReadonlySet<string> = new Set()): string {
+export function cleanInline(s: string, targets: ReadonlySet<string> = new Set(), opts: CleanOptions = DEFAULT_CLEAN): string {
   const tokens: Token[] = [];
   const add = (text: string) => {
     const last = tokens[tokens.length - 1];
     if (last && "text" in last) last.text += text;
     else tokens.push({ text });
   };
-  const inner = (text: string) => cleanInline(text, targets);
+  const inner = (text: string) => cleanInline(text, targets, opts);
   let i = 0;
   /** Match at the current position, and move past it. */
   const eat = (re: RegExp): RegExpExecArray | null => {
@@ -190,27 +253,29 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set())
     if (c === "`") {
       const run = (eat(/`+/y) as RegExpExecArray)[0];
       const span = codeSpan(s, i - run.length, run);
-      if (span) { add(span.text); i = span.end; }
+      if (span) { add(opts.inlineCode ? span.text : s.slice(i - run.length, span.end)); i = span.end; }
       else add(run);
       continue;
     }
     if (c === "$" && (m = eat(/\$\$([^$]+)\$\$|\$(?![\s$])((?:\\.|[^$\\\n])*?(?:\\.|[^\s$\\]))\$(?!\d)/y))) {
-      add(m[1] ?? m[2]);
+      add(opts.math ? m[1] ?? m[2] : m[0]);
       continue;
     }
     if (c === "!" && (m = eat(/!\[\[([^[\]\n|]*)(?:\|([^[\]\n]*))?\]\]/y))) {
       const alias = altText(m[2] ?? "");
       const file = m[1].split("#")[0].trim();
-      add(alias ? inner(alias) : ATTACHMENT.test(file) ? REMOVED : linkText(m[1]));
+      if (!opts.wikilinks) add(m[0]);
+      else add(alias ? inner(alias) : ATTACHMENT.test(file) ? REMOVED : linkText(m[1]));
       continue;
     }
     if (c === "[" && (m = eat(/\[\[([^[\]\n|]+)(?:\|([^[\]\n]*))?\]\]/y))) {
       const alias = (m[2] ?? "").trim();
-      add(alias ? inner(alias) : linkText(m[1]));
+      if (!opts.wikilinks) add(m[0]);
+      else add(alias ? inner(alias) : linkText(m[1]));
       continue;
     }
-    if (c === "[" && eat(/\[\^[^\]\s]+\]/y)) continue; // a footnote number
-    if (c === "^" && s[i + 1] === "[") {
+    if (c === "[" && (m = eat(/\[\^[^\]\s]+\]/y))) { if (!opts.footnotes) add(m[0]); continue; } // a footnote number
+    if (c === "^" && s[i + 1] === "[" && opts.footnotes) {
       const end = closeBracket(s, i + 1);
       if (end > 0) {
         add(`${i > 0 && !/\s/.test(s[i - 1]) ? " " : ""}(${inner(s.slice(i + 2, end - 1))})`);
@@ -230,7 +295,12 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set())
           else if (targets.has(label.toLowerCase())) after = end;
         }
         if (after > 0) {
-          add(c === "!" ? inner(altText(label)) || REMOVED : inner(label));
+          if (opts.links === "keep") add(s.slice(i, after));
+          else if (c === "!") add(inner(altText(label)) || REMOVED);
+          else {
+            const url = opts.links === "text-url" && s[end] === "(" ? linkUrl(s.slice(end + 1, after - 1)) : "";
+            add(url ? `${inner(label)} (${url})` : inner(label));
+          }
           i = after;
           continue;
         }
@@ -250,6 +320,17 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set())
     // A bare URL is kept whole, so its _ and * aren't taken for markup.
     if (c === "h" && (i === 0 || !/\w/.test(s[i - 1])) && (m = eat(/https?:\/\/[^\s<>[\]|]*[^\s<>[\]|*_~=.,;:!?'")]/y))) {
       add(m[0]);
+      continue;
+    }
+    if (c === "#" && opts.tags !== "keep" && (i === 0 || /\s/.test(s[i - 1]))
+      && (m = eat(/#([\p{L}\p{N}_/-]*[\p{L}_/-][\p{L}\p{N}_/-]*)/uy))) {
+      if (opts.tags === "hash") add(m[1]);
+      else {
+        // A tag at the end of a line takes the space before it too.
+        const last = tokens[tokens.length - 1];
+        if ((i >= s.length || s[i] === "\n") && last && "text" in last) last.text = last.text.replace(/[ \t]+$/, "");
+        add(REMOVED);
+      }
       continue;
     }
     if ((m = eat(/\*+|_+|~~(?!~)|==(?!=)/y))) {
@@ -289,12 +370,19 @@ export function cleanInline(s: string, targets: ReadonlySet<string> = new Set())
       const used = opener.left >= 2 && closer.left >= 2 ? 2 : 1;
       opener.left -= used;
       closer.left -= used;
+      // Kinds of markup the options keep are put back as typed.
+      const keep = closer.mark === "~" ? !opts.strikethrough : closer.mark === "=" ? !opts.highlight
+        : used === 2 ? !opts.bold : !opts.italic;
+      if (keep) {
+        opener.kept = (opener.kept ?? 0) + used;
+        closer.kept = (closer.kept ?? 0) + used;
+      }
       // Marks in between can't pair with anything outside.
       for (const t of tokens.slice(j + 1, k)) if ("mark" in t) t.open = t.close = false;
       j++; // the same opener may have marks left
     }
   }
-  return tokens.map((t) => ("text" in t ? t.text : t.mark.repeat(t.left))).join("");
+  return tokens.map((t) => ("text" in t ? t.text : t.mark.repeat(t.left + (t.kept ?? 0)))).join("");
 }
 
 /** A table row's cells. In a table, a | inside a link is written \|. */
@@ -308,8 +396,9 @@ function tableCells(row: string): string[] {
  * separated by tabs. Numbers in numbered lists stay; bullets, checkboxes,
  * comments and link targets don't.
  */
-export function cleanText(md: string): string {
-  const lines = splitLines(md.replace(/\r\n?/g, "\n"));
+export function cleanText(md: string, options: Partial<CleanOptions> = {}): string {
+  const opts: CleanOptions = { ...DEFAULT_CLEAN, ...options };
+  const lines = splitLines(md.replace(/\r\n?/g, "\n"), opts);
   // Link targets can't be in the middle of a paragraph.
   const targets = new Set<string>();
   const targetLines = new Set<number>();
@@ -338,7 +427,7 @@ export function cleanText(md: string): string {
   let paragraph: string[] = [];
   const flush = () => {
     if (paragraph.length === 0) return;
-    const text = cleanInline(paragraph.join("\n"), targets).replace(/[ \t]{2,}\n/g, "\n");
+    const text = cleanInline(paragraph.join("\n"), targets, opts).replace(/[ \t]{2,}\n/g, "\n");
     paragraph = [];
     for (const line of text.split("\n")) {
       if (line.includes(REMOVED) && tidy(line).trim() === "") dropped = true;
@@ -360,19 +449,22 @@ export function cleanText(md: string): string {
     let text = raw;
     let quoted = false;
     while (QUOTE.test(text)) { text = text.replace(QUOTE, ""); quoted = true; }
-    if (quoted) {
+    // Quote marks the options keep go back in front of each line.
+    const lead = opts.quotes ? "" : raw.slice(0, raw.length - text.length);
+    if (quoted && opts.callouts) {
       const callout = /^\[![^\]]+\][-+]?[ \t]*(.*)$/.exec(text);
       if (callout) {
         flush();
-        if (callout[1] === "") drop();
-        else { paragraph = [callout[1]]; flush(); }
+        if (callout[1] === "" && lead === "") drop();
+        else if (callout[1] === "") push(lead.trimEnd());
+        else { paragraph = [lead + callout[1]]; flush(); }
         continue;
       }
     }
 
     if (text.trim() === "") {
       flush();
-      push(text);
+      push(lead + text);
       inTable = false;
       afterBlank = true;
       continue;
@@ -380,28 +472,37 @@ export function cleanText(md: string): string {
     const wasBlank = afterBlank;
     afterBlank = false;
 
-    if (/^[ \t]*\$\$[ \t]*$/.test(text)) { drop(); inMath = !inMath; continue; }
-    if (inMath) { push(text); continue; }
+    if (/^[ \t]*\$\$[ \t]*$/.test(text)) {
+      if (opts.math) drop();
+      else { flush(); push(lead + text); }
+      inMath = !inMath;
+      continue;
+    }
+    if (inMath) { push(lead + text); continue; }
 
     const list = LIST.exec(text);
     if (!list && !inList && /^(?: {4}| {0,3}\t)/.test(text) && (wasBlank || afterIndented)) {
       flush();
-      push(text); // an indented code block
+      push(lead + text); // an indented code block
       afterIndented = true;
       continue;
     }
     afterIndented = false;
 
+    if (RULE.test(text) && !opts.rules) { flush(); push(lead + text); inList = false; continue; }
     if (RULE.test(text) || (paragraph.length > 0 && /^ {0,3}=+[ \t]*$/.test(text))) { drop(); inList = false; continue; }
     if (targetLines.has(n)) { drop(); continue; }
 
     const next = lines[n + 1];
-    if (TABLE_RULE.test(text) && inTable) { drop(); continue; }
+    if (TABLE_RULE.test(text) && inTable) { if (opts.tables) drop(); else push(lead + text.trim()); continue; }
     if (inTable || TABLE_ROW.test(text) || (text.includes("|") && next && !next.code && TABLE_RULE.test(next.text.replace(/^(?: {0,3}>[ \t]?)+/, "")))) {
       flush();
       inTable = true;
-      if (TABLE_RULE.test(text)) drop();
-      else push(tableCells(text).map((c) => cleanInline(c, targets).replace(/\n/g, " ")).join("\t"));
+      if (TABLE_RULE.test(text)) { if (opts.tables) drop(); else push(lead + text.trim()); }
+      else {
+        const cells = tableCells(text).map((c) => cleanInline(c, targets, opts).replace(/\n/g, " "));
+        push(lead + (opts.tables ? cells.join("\t") : `| ${cells.join(" | ")} |`));
+      }
       continue;
     }
 
@@ -409,7 +510,9 @@ export function cleanText(md: string): string {
     if (list) {
       flush();
       inList = true;
-      indent = list[1] + (/\d/.test(list[2]) ? `${list[2]} ` : "");
+      const numbered = /\d/.test(list[2]);
+      const keepMarker = numbered ? !opts.numbers : !opts.bullets;
+      indent = list[1] + (keepMarker ? `${list[2]} ` : "") + (list[3] && !opts.checkboxes ? `${list[3]} ` : "");
       text = text.slice(list[0].length);
     } else if (/^\S/.test(text) && wasBlank) {
       inList = false;
@@ -420,16 +523,16 @@ export function cleanText(md: string): string {
     }
     if (HEADING.test(text)) {
       flush();
-      paragraph = [indent + text.replace(HEADING, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "")];
+      paragraph = [lead + indent + (opts.headings ? text.replace(HEADING, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "") : text)];
       flush();
       continue;
     }
     const footnote = /^\[\^[^\]\s]+\]:[ \t]*/.exec(text);
     if (footnote) {
       flush();
-      text = text.slice(footnote[0].length);
+      if (opts.footnotes) text = text.slice(footnote[0].length);
     }
-    paragraph.push(indent + text);
+    paragraph.push(lead + indent + text);
   }
   flush();
   return out.join("\n");

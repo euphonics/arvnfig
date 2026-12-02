@@ -96,6 +96,48 @@ eq("a\r\n**b**\r\n", "a\nb\n");
 const plain = "INT. HOUSE - DAY\n\nJohn (30s) walks in.\n\nJOHN\n(beat)\nHi... it's 5:00 & I'm late!\n\nCUT TO:";
 eq(plain, plain);
 
+// Options: each one keeps its markup as typed, and leaves the rest cleaned.
+const eqo = (opts, md, want) => {
+  const got = cleanText(md, opts);
+  if (got === want) { passed++; return; }
+  failed++;
+  console.log(`FAIL ${JSON.stringify(opts)} ${JSON.stringify(md)}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+};
+const mixed = "**b** *i* ***bi*** ~~s~~ ==h== `c`";
+eqo({ bold: false }, mixed, "**b** i **bi** s h c");
+eqo({ italic: false }, mixed, "b *i* *bi* s h c");
+eqo({ bold: false, italic: false }, mixed, "**b** *i* ***bi*** s h c");
+eqo({ strikethrough: false, highlight: false }, mixed, "b i bi ~~s~~ ==h== c");
+eqo({ inlineCode: false }, mixed, "b i bi s h `c`");
+eqo({ bold: false }, "__b__ and **bold *nested* bold**", "__b__ and **bold nested bold**");
+eqo({ bold: false }, "snake_case_name 2 * 3 * 4", "snake_case_name 2 * 3 * 4");
+eqo({ headings: false }, "# One\n## Two ##\ntext", "# One\n## Two ##\ntext");
+eqo({ headings: false, bold: true }, "## **Bold** title", "## Bold title");
+eqo({ wikilinks: false }, "see [[Note|alias]] and ![[photo.png]] and **[[X]]**", "see [[Note|alias]] and ![[photo.png]] and [[X]]");
+eqo({ links: "text-url" }, "[text](https://a.com/x \"T\") and [ref][r]\n\n[r]: https://b.com", "text (https://a.com/x) and ref\n");
+eqo({ links: "text-url" }, "[file](<my file.md>) [sp](a%20b)", "file (my file.md) sp (a b)");
+eqo({ links: "keep" }, "[**text**](https://a.com) and ![alt](i.png)", "[**text**](https://a.com) and ![alt](i.png)");
+eqo({ bullets: false }, "- a\n  * b\n1. c", "- a\n  * b\n1. c");
+eqo({ numbers: true }, "1. a\n2) b\n- c", "a\nb\nc");
+eqo({ checkboxes: false }, "- [ ] todo\n- [x] done\n1. [ ] n", "[ ] todo\n[x] done\n1. [ ] n");
+eqo({ bullets: false, checkboxes: false }, "- [ ] todo", "- [ ] todo");
+eqo({ quotes: false }, "> **a**\n> b\n>\n> > c", "> a\n> b\n>\n> > c");
+eqo({ quotes: false }, "> [!note] Title\n> body", "> Title\n> body");
+eqo({ callouts: false }, "> [!note] Title\n> body", "[!note] Title\nbody");
+eqo({ callouts: false, quotes: false }, "> [!tip]-\n> body", "> [!tip]-\n> body");
+eqo({ quotes: false }, "> [!tip]\n> body", ">\n> body");
+eqo({ tables: false }, "| a | **b** |\n|---|:-:|\n| c | d |", "| a | b |\n|---|:-:|\n| c | d |");
+eqo({ rules: false }, "a\n\n---\n\nb", "a\n\n---\n\nb");
+eqo({ comments: false }, "a %%note%% b\n<!-- c -->", "a %%note%% b\n<!-- c -->");
+eqo({ footnotes: false }, "text[^1] and^[inline]\n\n[^1]: The note", "text[^1] and^[inline]\n\n[^1]: The note");
+eqo({ math: false }, "$x_1$ and\n$$\na < b\n$$\nend", "$x_1$ and\n$$\na < b\n$$\nend");
+eqo({ codeFences: false }, "a\n```js\n**x**\n```\nb", "a\n```js\n**x**\n```\nb");
+eqo({ codeFences: false }, "> ```\n> code\n> ```", "> ```\n> code\n> ```");
+eqo({ tags: "hash" }, "#tag and #nested/tag, not#this, #123 and a # b", "tag and nested/tag, not#this, #123 and a # b");
+eqo({ tags: "remove" }, "text #tag more\n#only #tags\nend", "text more\nend");
+eqo({ tags: "remove", headings: false }, "# Heading #tag", "# Heading");
+eqo({}, "#tag", "#tag");
+
 // Plain text never changes, and nothing hangs or throws on odd input.
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 for (let n = 0; n < 20000; n++) {
@@ -107,7 +149,15 @@ for (let n = 0; n < 20000; n++) {
     pick(["*", "**", "_", "[", "]", "[[", "]]", "(", ")", "|", "`", "```", "\n", "%%", "$", "$$", "\\", "<", ">", "!", "#", "- ", " ", "a", "~~", "==", "^", "&", "\t", "---", "<!--", "😀"])).join("");
   const out = cleanText(odd);
   if (out.includes("\uFDD0")) { console.log(`FAIL marker left in: ${JSON.stringify(odd)}`); failed++; break; }
-  passed += 2;
+  // Any mix of options: no marker left, no errors.
+  const opts = Object.fromEntries(["bold", "italic", "strikethrough", "highlight", "inlineCode", "codeFences", "headings",
+    "wikilinks", "bullets", "numbers", "checkboxes", "quotes", "callouts", "tables", "rules", "comments", "footnotes", "math"]
+    .map((k) => [k, Math.random() < 0.5]));
+  opts.links = pick(["text", "text-url", "keep"]);
+  opts.tags = pick(["keep", "hash", "remove"]);
+  const outOpts = cleanText(odd, opts);
+  if (outOpts.includes("\uFDD0")) { console.log(`FAIL marker left in: ${JSON.stringify(opts)} ${JSON.stringify(odd)}`); failed++; break; }
+  passed += 3;
 }
 // Long, unbalanced input stays fast.
 for (const s of ["[", "*a ", "**a", "`a ", "<a ", "$a ", "![[", "_a_", "[a](", "(", "%%", "[a](((((("]) {

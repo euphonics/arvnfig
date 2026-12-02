@@ -12,7 +12,8 @@ import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
 import { registerEvenPanes } from "./features/evenPanes";
-import { registerCopyText } from "./features/copyText";
+import { DEFAULT_RICH, registerCopyText, type RichOptions } from "./features/copyText";
+import { DEFAULT_CLEAN, type CleanOptions } from "./features/cleanText";
 import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOptions";
 import type { FindOptions } from "./features/findText";
 
@@ -28,6 +29,10 @@ interface ArvnfigSettings {
   findBarOptions: boolean;
   /** Which of those options are on. */
   findOptions: FindOptions;
+  /** What Copy as clean text removes. */
+  copyClean: CleanOptions;
+  /** What Copy as rich text converts. */
+  copyRich: RichOptions;
 }
 
 const DEFAULT_SETTINGS: ArvnfigSettings = {
@@ -37,6 +42,8 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   updatePushedLinks: true,
   findBarOptions: true,
   findOptions: DEFAULT_FIND_OPTIONS,
+  copyClean: DEFAULT_CLEAN,
+  copyRich: DEFAULT_RICH,
 };
 
 export default class ArvnfigPlugin extends Plugin {
@@ -52,7 +59,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
     registerEvenPanes(this);
-    registerCopyText(this);
+    registerCopyText(this, () => this.settings.copyClean, () => this.settings.copyRich);
     registerFindOptions(
       this,
       () => this.settings.findBarOptions,
@@ -97,6 +104,8 @@ export default class ArvnfigPlugin extends Plugin {
       ...data,
       lockedHeadings: { ...DEFAULT_LOCKED_HEADINGS, ...(data.lockedHeadings ?? {}) },
       findOptions: { ...DEFAULT_FIND_OPTIONS, ...(data.findOptions ?? {}) },
+      copyClean: { ...DEFAULT_CLEAN, ...(data.copyClean ?? {}) },
+      copyRich: { ...DEFAULT_RICH, ...(data.copyRich ?? {}) },
     };
   }
 
@@ -198,5 +207,96 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Add options to Obsidian's find bar")
       .setDesc("Adds match case, whole word and regular expression, plus preserve case when replacing. Editing views only, not reading view. Takes effect the next time you open the bar.")
       .addToggle((t) => t.setValue(this.plugin.settings.findBarOptions).onChange(async (v) => { this.plugin.settings.findBarOptions = v; await save(); }));
+
+    this.copyTextSettings(containerEl, save);
+  }
+
+  /** Settings for Copy as clean text and Copy as rich text. */
+  private copyTextSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const clean = this.plugin.settings.copyClean;
+    const rich = this.plugin.settings.copyRich;
+
+    new Setting(containerEl).setName("Copy as clean text").setHeading();
+    new Setting(containerEl)
+      .setDesc("What Copy as clean text removes. On: removed. Off: kept as typed. Copy as rich text also uses these for apps that only take plain text.");
+
+    const removeToggle = (key: keyof CleanOptions, name: string, desc?: string) => {
+      const setting = new Setting(containerEl).setName(name);
+      if (desc) setting.setDesc(desc);
+      setting.addToggle((t) => t.setValue(clean[key] as boolean).onChange(async (v) => {
+        (clean[key] as boolean) = v;
+        await save();
+      }));
+    };
+    removeToggle("bold", "Bold markers", "**bold** and __bold__ become bold.");
+    removeToggle("italic", "Italic markers", "*italic* and _italic_ become italic.");
+    removeToggle("strikethrough", "Strikethrough markers", "~~text~~ becomes text.");
+    removeToggle("highlight", "Highlight markers", "==text== becomes text.");
+    removeToggle("inlineCode", "Code backticks", "`code` becomes code.");
+    removeToggle("codeFences", "Code block fences", "The ``` lines around a code block. The code itself is always kept.");
+    removeToggle("headings", "Heading markers", "# Heading becomes Heading.");
+    removeToggle("wikilinks", "Wikilinks and embeds", "[[Note|alias]] becomes alias, [[Note]] becomes Note, ![[image.png]] is removed.");
+    new Setting(containerEl)
+      .setName("Web links")
+      .setDesc("What [text](https://…) becomes.")
+      .addDropdown((d) => d
+        .addOptions({ text: "text", "text-url": "text (https://…)", keep: "Keep as typed" })
+        .setValue(clean.links)
+        .onChange(async (v) => { clean.links = v as CleanOptions["links"]; await save(); }));
+    removeToggle("bullets", "List bullets", "The - * + at the start of a list item.");
+    removeToggle("numbers", "List numbers", "The 1. 2. at the start of a numbered item. Off by default, so numbers are kept.");
+    removeToggle("checkboxes", "Checkboxes", "The [ ] and [x] of a task.");
+    removeToggle("quotes", "Quote marks", "The > at the start of quoted lines and callouts.");
+    removeToggle("callouts", "Callout types", "[!note] at the top of a callout. Its title is kept.");
+    removeToggle("tables", "Table pipes", "On: cells are separated by tabs, for pasting into a spreadsheet. Off: | pipes are kept.");
+    removeToggle("rules", "Horizontal rules", "--- lines.");
+    removeToggle("comments", "Comments", "%%comments%% and <!-- comments -->, with their text.");
+    removeToggle("footnotes", "Footnote markers", "[^1] numbers and the [^1]: in front of the notes. Inline notes ^[…] become (…).");
+    removeToggle("math", "Math markers", "The $ and $$ around a formula. The formula is kept.");
+    new Setting(containerEl)
+      .setName("Tags")
+      .addDropdown((d) => d
+        .addOptions({ keep: "Keep #tag", hash: "Remove the # (tag)", remove: "Remove the whole tag" })
+        .setValue(clean.tags)
+        .onChange(async (v) => { clean.tags = v as CleanOptions["tags"]; await save(); }));
+
+    new Setting(containerEl).setName("Copy as rich text").setHeading();
+    new Setting(containerEl)
+      .setName("Links to notes")
+      .setDesc("Plain words: [[Note|alias]] becomes alias. Links: they open the note in Obsidian when clicked (obsidian://). Links to notes that don't exist stay plain.")
+      .addDropdown((d) => d
+        .addOptions({ text: "Plain words", obsidian: "Links that open Obsidian" })
+        .setValue(rich.noteLinks)
+        .onChange(async (v) => { rich.noteLinks = v as RichOptions["noteLinks"]; await save(); }));
+    new Setting(containerEl)
+      .setName("Checkboxes")
+      .addDropdown((d) => d
+        .addOptions({ symbols: "☐ ☑", brackets: "[ ] [x]", remove: "Remove" })
+        .setValue(rich.checkboxes)
+        .onChange(async (v) => { rich.checkboxes = v as RichOptions["checkboxes"]; await save(); }));
+    new Setting(containerEl)
+      .setName("Highlight color")
+      .setDesc("On: ==highlights== get a yellow background. Off: plain text.")
+      .addToggle((t) => t.setValue(rich.highlightColor).onChange(async (v) => { rich.highlightColor = v; await save(); }));
+    new Setting(containerEl)
+      .setName("Tags")
+      .addDropdown((d) => d
+        .addOptions({ keep: "Keep #tag", remove: "Remove" })
+        .setValue(rich.tags)
+        .onChange(async (v) => { rich.tags = v as RichOptions["tags"]; await save(); }));
+    new Setting(containerEl)
+      .setName("Images")
+      .setDesc("On: images from the vault (up to 10 MB) and the web are copied in. Off: left out.")
+      .addToggle((t) => t.setValue(rich.images).onChange(async (v) => { rich.images = v; await save(); }));
+
+    new Setting(containerEl)
+      .setName("Reset copy settings")
+      .setDesc("Put every copy setting back to its default.")
+      .addButton((b) => b.setButtonText("Reset").onClick(async () => {
+        this.plugin.settings.copyClean = { ...DEFAULT_CLEAN };
+        this.plugin.settings.copyRich = { ...DEFAULT_RICH };
+        await save();
+        this.display();
+      }));
   }
 }

@@ -1141,6 +1141,9 @@
     const image = "Copy Test Image.png";
     const oldImage = app.vault.getAbstractFileByPath(image);
     if (oldImage) await app.vault.delete(oldImage);
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const savedClean = { ...plugin().settings.copyClean };
+    const savedRich = { ...plugin().settings.copyRich };
     try {
       standIn();
       const example = "this would be copied [[this would not be copied|but this would]] this would be copied";
@@ -1204,6 +1207,31 @@
       ok([...document.querySelectorAll(".notice")].some((n) => /Left out 1 image/.test(n.textContent)), "rich text: says an image was left out");
       same(c.text.trim(), "the note", "rich text: plain version of images and embeds");
 
+      // Settings: what gets removed or converted.
+      const cs = plugin().settings.copyClean;
+      const rs = plugin().settings.copyRich;
+      Object.assign(cs, { bold: false, headings: false, wikilinks: false, tags: "remove" });
+      c = await copy("clean", "# Head\n**b** *i* [[Note|alias]] end #tag");
+      same(c.text, "# Head\n**b** i [[Note|alias]] end", "clean text settings: keep bold, # and [[ ]], remove tags");
+      c = await copy("rich", "**b** *i*");
+      same(c.text, "**b** i", "rich text: its plain version follows the clean text settings");
+      Object.assign(cs, savedClean, { links: "text-url", bullets: false });
+      c = await copy("clean", "- [site](https://example.com)");
+      same(c.text, "- site (https://example.com)", "clean text settings: keep bullets, link with its address");
+      Object.assign(cs, savedClean);
+
+      const self = leaf.view.file.basename;
+      Object.assign(rs, { noteLinks: "obsidian", checkboxes: "brackets", highlightColor: false, tags: "remove", images: false });
+      c = await copy("rich", `[[${self}|me]] [[No Such Note]] ==hi== #tag ![[${image}]]\n\n- [ ] todo\n- [x] done`);
+      ok(/<a href="obsidian:\/\/open\?vault=[^"&]+&amp;file=[^"]+">me<\/a>/.test(c.html) && !/href="[^"]*No/.test(c.html) && /No Such Note/.test(c.html)
+        && !/<span style/.test(c.html) && /hi/.test(c.html) && !/#tag/.test(c.html) && !/<img/.test(c.html)
+        && /\[ \] todo/.test(c.html) && /\[x\] done/.test(c.html),
+        `rich text settings: obsidian links, [ ] boxes, no highlight, tags or images: ${JSON.stringify(c.html)}`);
+      rs.checkboxes = "remove";
+      c = await copy("rich", "- [ ] todo");
+      ok(!/[☐☑]|\[ \]/.test(c.html) && /todo/.test(c.html), `rich text settings: checkboxes removed: ${JSON.stringify(c.html)}`);
+      Object.assign(rs, savedRich);
+
       for (const t of Object.keys(got)) delete got[t];
       await put("---\na: 1\n---\n");
       app.commands.executeCommandById("arvnfig:copy-as-rich-text");
@@ -1240,6 +1268,8 @@
         out.push(`SKIP copy, real clipboard: it ${formats.length > 0 ? `holds ${formats.join(", ")}` : "is empty, or the PC is locked"}`);
       }
     } finally {
+      Object.assign(plugin().settings.copyClean, savedClean);
+      Object.assign(plugin().settings.copyRich, savedRich);
       delete clip.write;
       delete clip.writeText;
       const f2 = app.vault.getAbstractFileByPath(image);

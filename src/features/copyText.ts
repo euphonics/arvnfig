@@ -10,9 +10,27 @@ import { Component, MarkdownRenderer, Notice, arrayBufferToBase64, getLinkpath }
 import type { App, Editor, Plugin, TFile } from "obsidian";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { cleanText, closesFence, linkText, openingFence } from "./cleanText";
+import { cleanText, closesFence, linkText, openingFence, type CleanOptions } from "./cleanText";
 import { bodyStart } from "./pushText";
 import { inCodeOrFrontmatter, regionsOf } from "./regions";
+
+/** What rich text converts, and how. */
+export interface RichOptions {
+  /** [[Links]] to notes: plain words, or obsidian:// links that open the note */
+  noteLinks: "text" | "obsidian";
+  /** Checkboxes: ☐ ☑, [ ] [x], or removed */
+  checkboxes: "symbols" | "brackets" | "remove";
+  /** ==Highlights== keep their yellow background */
+  highlightColor: boolean;
+  /** #tags: kept as text, or removed */
+  tags: "keep" | "remove";
+  /** Images from the vault and the web are copied in */
+  images: boolean;
+}
+
+export const DEFAULT_RICH: RichOptions = {
+  noteLinks: "text", checkboxes: "symbols", highlightColor: true, tags: "keep", images: true,
+};
 
 interface Picked {
   md: string;
@@ -130,7 +148,7 @@ class HtmlCleaner {
   /** Images that couldn't be copied. */
   skipped = 0;
 
-  constructor(private app: App, private sourcePath: string) {}
+  constructor(private app: App, private sourcePath: string, private opts: RichOptions = DEFAULT_RICH) {}
 
   async children(from: Node, to: HTMLElement): Promise<void> {
     for (const node of Array.from(from.childNodes)) await this.node(node, to);
@@ -149,9 +167,10 @@ class HtmlCleaner {
     };
     switch (el.tagName) {
       case "INPUT":
-        if (el.getAttribute("type") === "checkbox") {
+        if (el.getAttribute("type") === "checkbox" && this.opts.checkboxes !== "remove") {
           const checked = el.hasAttribute("checked") || (el as HTMLInputElement).checked;
-          to.appendChild(document.createTextNode(checked ? "☑ " : "☐ "));
+          const [on, off] = this.opts.checkboxes === "brackets" ? ["[x] ", "[ ] "] : ["☑ ", "☐ "];
+          to.appendChild(document.createTextNode(checked ? on : off));
         }
         return;
       case "IMG":
@@ -159,6 +178,14 @@ class HtmlCleaner {
         return;
       case "A": {
         const href = el.getAttribute("href") ?? "";
+        if (el.matches(".tag") && this.opts.tags === "remove") return;
+        if (el.matches(".internal-link") && this.opts.noteLinks === "obsidian") {
+          const target = this.noteUri(el.getAttribute("data-href") ?? href);
+          const child = target ? add("a") : to;
+          if (target) child.setAttribute("href", target);
+          await this.children(el, child);
+          return;
+        }
         // Links to notes, headings, tags and footnotes don't work outside Obsidian.
         const outside = /^(?!app:|javascript:|data:|file:)[a-z][a-z0-9+.-]*:/i.test(href) && !el.matches(".internal-link, .tag");
         let child = to;
@@ -170,6 +197,7 @@ class HtmlCleaner {
         return;
       }
       case "MARK": {
+        if (!this.opts.highlightColor) { await this.children(el, to); return; }
         // Google Docs and others ignore <mark>, but keep the color.
         const child = add("span");
         child.setAttribute("style", "background-color: #fff3a3; color: #000000");
@@ -195,7 +223,16 @@ class HtmlCleaner {
     await this.children(el, child);
   }
 
+  /** An obsidian:// link that opens the note a [[link]] points to, if it exists. */
+  private noteUri(link: string): string | null {
+    const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(link), this.sourcePath);
+    if (!file) return null;
+    const vault = encodeURIComponent(this.app.vault.getName());
+    return `obsidian://open?vault=${vault}&file=${encodeURIComponent(file.path)}`;
+  }
+
   private image(to: HTMLElement, src: string, alt: string, width: string | null): void {
+    if (!this.opts.images) return;
     if (!/^(?:https?:|data:image\/)/i.test(src)) { this.skipped++; return; }
     const img = document.createElement("img");
     img.setAttribute("src", src);
@@ -213,6 +250,7 @@ class HtmlCleaner {
     const extension = (file?.extension ?? /\.([a-z0-9]+)$/i.exec(path)?.[1] ?? "").toLowerCase();
     const type = IMAGE_TYPES[extension];
     if (type) {
+      if (!this.opts.images) return;
       if (!file || file.stat.size > MAX_IMAGE) { this.skipped++; return; }
       const data = arrayBufferToBase64(await this.app.vault.readBinary(file));
       // Without a caption, Obsidian puts the link itself in alt.
@@ -225,10 +263,12 @@ class HtmlCleaner {
 }
 
 /** The Markdown as HTML for other apps, and how many images it leaves out. */
-export async function richHtml(app: App, picked: Picked, sourcePath: string): Promise<{ html: string; skipped: number }> {
+export async function richHtml(
+  app: App, picked: Picked, sourcePath: string, opts: RichOptions = DEFAULT_RICH,
+): Promise<{ html: string; skipped: number }> {
   const rendered = document.createElement("div");
   const out = document.createElement("div");
-  const cleaner = new HtmlCleaner(app, sourcePath);
+  const cleaner = new HtmlCleaner(app, sourcePath, opts);
   // Never loaded, so embedded notes aren't either.
   const component = new Component();
   try {
@@ -250,16 +290,16 @@ export async function richHtml(app: App, picked: Picked, sourcePath: string): Pr
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-async function copyRich(app: App, editor: Editor, file: TFile | null): Promise<void> {
+async function copyRich(app: App, editor: Editor, file: TFile | null, rich: RichOptions, clean: CleanOptions): Promise<void> {
   const picked = pickText(editor);
   if (!picked) { new Notice("There's no text to copy."); return; }
   try {
-    const result = richHtml(app, picked, file?.path ?? "");
+    const result = richHtml(app, picked, file?.path ?? "", rich);
     const blob = (text: string, type: string) => new Blob([text], { type });
     // The HTML is passed as a promise: on iOS, the copy has to start right away.
     await navigator.clipboard.write([new ClipboardItem({
       "text/html": result.then(({ html }) => blob(html, "text/html")),
-      "text/plain": blob(cleanText(picked.md), "text/plain"),
+      "text/plain": blob(cleanText(picked.md, clean), "text/plain"),
     })]);
     const { skipped } = await result;
     const left = skipped > 0 ? ` Left out ${count(skipped, "image")} (not found, or over 10 MB).` : "";
@@ -270,9 +310,9 @@ async function copyRich(app: App, editor: Editor, file: TFile | null): Promise<v
   }
 }
 
-async function copyClean(editor: Editor): Promise<void> {
+async function copyClean(editor: Editor, clean: CleanOptions): Promise<void> {
   const picked = pickText(editor);
-  const text = picked && cleanText(picked.md);
+  const text = picked && cleanText(picked.md, clean);
   if (!picked || !text || text.trim() === "") { new Notice("There's no text to copy."); return; }
   try {
     await navigator.clipboard.writeText(text);
@@ -283,15 +323,15 @@ async function copyClean(editor: Editor): Promise<void> {
   }
 }
 
-export function registerCopyText(plugin: Plugin): void {
+export function registerCopyText(plugin: Plugin, getClean: () => CleanOptions, getRich: () => RichOptions): void {
   plugin.addCommand({
     id: "copy-as-rich-text",
     name: "Copy as rich text",
-    editorCallback: (editor, ctx) => void copyRich(plugin.app, editor, ctx.file),
+    editorCallback: (editor, ctx) => void copyRich(plugin.app, editor, ctx.file, getRich(), getClean()),
   });
   plugin.addCommand({
     id: "copy-as-clean-text",
     name: "Copy as clean text",
-    editorCallback: (editor) => void copyClean(editor),
+    editorCallback: (editor) => void copyClean(editor, getClean()),
   });
 }
