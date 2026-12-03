@@ -1,15 +1,17 @@
 // Find bar options: match case, whole word, regex and preserve case, added to
-// Obsidian's own find and replace bar.
+// Obsidian's own find and replace bar, and Find in selection.
 //
 // The bar stays Obsidian's. It gets its matches from editor.searchCursor(), so
 // each bar is given its own version of that one method; the count, highlights,
 // buttons, keys and filling in the selected text all work as before. With every
-// option off, Obsidian's own search is used.
-// Nothing here runs while typing in a note, only while using the find bar.
+// option off (and not finding in a selection), Obsidian's own search is used.
+// Find in selection keeps the searched text as a shaded range in the editor,
+// so it follows edits. While none is set, it costs nothing as you type.
 
-import { Platform, setIcon, setTooltip } from "obsidian";
+import { Notice, Platform, setIcon, setTooltip } from "obsidian";
 import type { Editor, EditorPosition, KeymapEventHandler, Modifier, Plugin, Scope } from "obsidian";
-import type { EditorView } from "@codemirror/view";
+import { StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { findMatches, replacementFor, type FindOptions, type Match } from "./findText";
 
 export const DEFAULT_FIND_OPTIONS: FindOptions = {
@@ -20,6 +22,40 @@ export const DEFAULT_FIND_OPTIONS: FindOptions = {
 };
 
 interface Range { from: EditorPosition; to: EditorPosition }
+interface Span { from: number; to: number }
+
+/** Sets the text Find in selection searches, or clears it (null). */
+const setFindScope = StateEffect.define<readonly Span[] | null>();
+const scopeMark = Decoration.mark({ class: "arvnfig-find-scope", inclusive: true });
+
+/** The text Find in selection searches, shaded. It follows edits, replacements included. */
+const findScope = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(setFindScope)) continue;
+      const spans = (e.value ?? []).filter((r) => r.to > r.from);
+      return spans.length === 0 ? Decoration.none : Decoration.set(spans.map((r) => scopeMark.range(r.from, r.to)), true);
+    }
+    // Nothing to do while there's no scope: the usual case, on every keystroke.
+    return value.size === 0 || !tr.docChanged ? value : value.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export const findScopeExtension: Extension = [
+  findScope,
+  EditorView.baseTheme({ ".arvnfig-find-scope": { backgroundColor: "color-mix(in srgb, var(--interactive-accent) 14%, transparent)" } }),
+];
+
+/** The ranges Find in selection searches in this editor, or null if it's off. */
+function scopeOf(view: EditorView): Span[] | null {
+  const set = view.state.field(findScope, false);
+  if (!set || set.size === 0) return null;
+  const out: Span[] = [];
+  set.between(0, view.state.doc.length, (from, to) => { out.push({ from, to }); });
+  return out;
+}
 
 /** What Obsidian's find bar needs from a search (not in its public types). */
 interface SearchCursor {
@@ -38,6 +74,8 @@ type SearchEditor = Editor & { cm: EditorView; searchCursor(query: string): Sear
 /** The parts of Obsidian's find bar used here (not in its public types). */
 interface FindBar {
   editor: SearchEditor;
+  containerEl: HTMLElement;
+  searchInputEl: HTMLInputElement;
   cursor: SearchCursor | null;
   isActive: boolean;
   scope: Scope;
@@ -53,7 +91,7 @@ function isFindBar(x: unknown): x is FindBar {
   const bar = x as Partial<FindBar> | null | undefined;
   return !!bar && typeof bar.show === "function" && typeof bar.onSearchInput === "function"
     && typeof bar.requestUpdateCount === "function" && typeof bar.editor?.searchCursor === "function"
-    && !!bar.scope && !!bar.searchContainerEl && !!bar.searchButtonContainerEl
+    && !!bar.scope && !!bar.searchContainerEl && !!bar.searchButtonContainerEl && !!bar.containerEl && !!bar.searchInputEl
     && !!bar.replaceInputEl?.nextElementSibling;
 }
 
@@ -63,6 +101,8 @@ const BUTTONS: { option: keyof FindOptions; name: string; icon: string; key: str
   { option: "regex", name: "Use regular expression", icon: "lucide-regex", key: "R" },
   { option: "preserveCase", name: "Preserve case", icon: "lucide-case-upper", key: "P" },
 ];
+
+const SCOPE_BUTTON = { name: "Find in selection", icon: "lucide-scan-text", key: "L" };
 
 /** As in VS Code. Option + a letter types a symbol on a Mac, so it adds Command. */
 const modifiers = (): Modifier[] => (Platform.isMacOS ? ["Mod", "Alt"] : ["Alt"]);
@@ -80,13 +120,18 @@ function optionsCursor(
   let current: Match | null = null;
   let range: Range | null = null;
 
-  // Found again only when the note has changed.
+  // Found again only when the note or the searched selection has changed.
   let doc: unknown = null;
+  let scope: unknown = null;
   let matches: Match[] = [];
   const all = (): Match[] => {
-    if (doc !== cm.state.doc) {
+    const scopeNow = cm.state.field(findScope, false);
+    if (doc !== cm.state.doc || scope !== scopeNow) {
+      const spans = scopeOf(cm);
       matches = findMatches(cm.state.doc, query, options);
+      if (spans) matches = matches.filter((m) => spans.some((r) => m.from >= r.from && m.to <= r.to));
       doc = cm.state.doc;
+      scope = scopeNow;
     }
     return matches;
   };
@@ -172,10 +217,13 @@ const NO_MATCHES: SearchCursor = {
 /** The options on one find bar. */
 class BarOptions {
   private buttons = new Map<keyof FindOptions, HTMLElement>();
+  private scopeButton: HTMLElement;
   private keys: KeymapEventHandler[] = [];
   private editor: SearchEditor;
   /** Set while searching again after an option changes, to stay on the same match. */
   private resumeAt: number | null = null;
+  /** Clears Find in selection when the bar closes, however it's closed. */
+  private closed: MutationObserver;
 
   constructor(private bar: FindBar, private getOptions: () => FindOptions, private toggle: (o: keyof FindOptions) => void) {
     const editor = (this.editor = bar.editor);
@@ -199,7 +247,20 @@ class BarOptions {
       el.addEventListener("click", (e) => { e.preventDefault(); this.toggle(option); });
       this.buttons.set(option, el);
     }
+    const scopeEl = (this.scopeButton = findButtons.createEl("button", { cls: "clickable-icon document-search-button arvnfig-find-option" }));
+    findButtons.insertBefore(scopeEl, before.get(findButtons) ?? null);
+    scopeEl.dataset.option = "inSelection";
+    setIcon(scopeEl, SCOPE_BUTTON.icon);
+    setTooltip(scopeEl, `${SCOPE_BUTTON.name}\n${Platform.isMacOS ? "⌘ ⌥ " : "Alt + "}${SCOPE_BUTTON.key}`, { placement: "top" });
+    scopeEl.addEventListener("mousedown", (e) => e.preventDefault());
+    scopeEl.addEventListener("click", (e) => { e.preventDefault(); this.toggleScope(); });
     this.setWrap(true);
+    // Obsidian takes the bar off the page when it closes (Escape is bound
+    // before Arvnfig loads, so its close can't be wrapped).
+    this.closed = new MutationObserver(() => {
+      if (!bar.searchContainerEl.isConnected && scopeOf(this.editor.cm)) this.setScope(null);
+    });
+    this.closed.observe(bar.containerEl, { childList: true });
 
     bar.searchContainerEl.addEventListener("focusin", this.addKeys);
     bar.searchContainerEl.addEventListener("focusout", this.removeKeys);
@@ -223,7 +284,45 @@ class BarOptions {
     if (this.keys.length > 0) return;
     this.keys = BUTTONS.map(({ option, key }) =>
       this.bar.scope.register(modifiers(), key, () => { this.toggle(option); return false; }));
+    this.keys.push(this.bar.scope.register(modifiers(), SCOPE_BUTTON.key, () => { this.toggleScope(); return false; }));
   };
+
+  /** Search only in these ranges, or everywhere (null). */
+  setScope(spans: readonly Span[] | null): void {
+    this.editor.cm.dispatch({ effects: setFindScope.of(spans) });
+    this.showState();
+  }
+
+  /**
+   * Opening the bar with several lines selected: find in them, instead of
+   * filling the search box with them. Called just before the bar opens.
+   */
+  beforeShow(auto: boolean): boolean {
+    const { state } = this.editor.cm;
+    const spans = state.selection.ranges.filter((r) => !r.empty);
+    const severalLines = spans.some((r) => state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number);
+    if (auto && severalLines) {
+      this.setScope(spans.map(({ from, to }) => ({ from, to })));
+      return true;
+    }
+    this.setScope(null);
+    return false;
+  }
+
+  /** Find in selection on or off. On searches the text selected now. */
+  toggleScope(): void {
+    const cm = this.editor.cm;
+    if (scopeOf(cm)) this.setScope(null);
+    else {
+      const spans = cm.state.selection.ranges.filter((r) => !r.empty).map(({ from, to }) => ({ from, to }));
+      if (spans.length === 0) {
+        new Notice("Select the text to search in, then turn on Find in selection.");
+        return;
+      }
+      this.setScope(spans);
+    }
+    this.refresh();
+  }
 
   private removeKeys = () => {
     for (const k of this.keys) this.bar.scope.unregister(k);
@@ -235,9 +334,12 @@ class BarOptions {
     const options = { ...this.getOptions() };
     this.showError(null);
     const plain = !Object.values(options).some(Boolean);
-    if (query === "" || (plain && this.resumeAt === null)) return editor.searchCursor(query);
+    const spans = scopeOf(editor.cm);
+    if (query === "" || (plain && !spans && this.resumeAt === null)) return editor.searchCursor(query);
     const { from, to } = editor.cm.state.selection.main;
-    const start = this.resumeAt === null ? { from, to } : { from: this.resumeAt, to: this.resumeAt };
+    // In a selection, start at its beginning: the cursor is at its end.
+    const at = this.resumeAt ?? (spans ? spans[0].from : null);
+    const start = at === null ? { from, to } : { from: at, to: at };
     const cursor = optionsCursor(editor, query, options, start, () => bar.requestUpdateCount());
     try {
       cursor.getIndexAndCount();
@@ -265,6 +367,9 @@ class BarOptions {
       el.toggleClass("is-active", options[option]);
       el.setAttribute("aria-pressed", String(options[option]));
     }
+    const scoped = !!scopeOf(this.editor.cm);
+    this.scopeButton.toggleClass("is-active", scoped);
+    this.scopeButton.setAttribute("aria-pressed", String(scoped));
   }
 
   /** An option changed: show it and, if the bar is open, search again. */
@@ -284,6 +389,9 @@ class BarOptions {
     bar.searchContainerEl.removeEventListener("focusin", this.addKeys);
     bar.searchContainerEl.removeEventListener("focusout", this.removeKeys);
     for (const el of this.buttons.values()) el.remove();
+    this.scopeButton.remove();
+    this.closed.disconnect();
+    if (scopeOf(this.editor.cm)) this.editor.cm.dispatch({ effects: setFindScope.of(null) });
     this.setWrap(false);
     bar.editor = this.editor;
     if (bar.isActive) bar.onSearchInput();
@@ -295,8 +403,10 @@ export function registerFindOptions(
   enabled: () => boolean,
   getOptions: () => FindOptions,
   save: () => void,
+  autoScope: () => boolean,
 ): void {
   const { workspace } = plugin.app;
+  plugin.registerEditorExtension(findScopeExtension);
   const added = new WeakMap<FindBar, BarOptions>();
   // Weak, so closed notes can be freed.
   let bars: WeakRef<FindBar>[] = [];
@@ -343,7 +453,15 @@ export function registerFindOptions(
       const original = proto.show;
       const show = function (this: FindBar, replace?: boolean) {
         if (loaded) update(this);
-        return original.call(this, replace);
+        const options = loaded ? added.get(this) : undefined;
+        const scoped = options?.beforeShow(autoScope()) ?? false;
+        const result = original.call(this, replace);
+        if (scoped) {
+          // Obsidian filled the search box with the selected lines.
+          this.searchInputEl.value = "";
+          this.onSearchInput();
+        }
+        return result;
       };
       proto.show = show;
       restore = () => { if (proto.show === show) proto.show = original; };

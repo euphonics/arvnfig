@@ -27,6 +27,8 @@ interface ArvnfigSettings {
   updatePushedLinks: boolean;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
+  /** Opening the find bar with several lines selected finds in them. */
+  findInSelectionAuto: boolean;
   /** Which of those options are on. */
   findOptions: FindOptions;
   /** What Copy as clean text removes. */
@@ -41,6 +43,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   headingPathSuggest: true,
   updatePushedLinks: true,
   findBarOptions: true,
+  findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
   copyClean: DEFAULT_CLEAN,
   copyRich: DEFAULT_RICH,
@@ -65,6 +68,7 @@ export default class ArvnfigPlugin extends Plugin {
       () => this.settings.findBarOptions,
       () => this.settings.findOptions,
       () => void this.saveSettings(),
+      () => this.settings.findInSelectionAuto,
     );
 
     this.addCommand({
@@ -123,7 +127,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
   { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
-  { name: "Find options", desc: "Match case, whole word, regex and preserve case in Obsidian's find bar.", setting: "Find and replace" },
+  { name: "Find options", desc: "Match case, whole word, regex, find in selection and preserve case in Obsidian's find bar.", setting: "Find and replace" },
   { name: "Copy as rich text / clean text", desc: "Copy with real formatting for other apps, or as plain text without Markdown.", setting: "Copy as clean text", hotkeys: "Arvnfig: Copy as" },
 ];
 
@@ -231,8 +235,13 @@ class ArvnfigSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Add options to Obsidian's find bar")
-      .setDesc("Adds match case, whole word and regular expression, plus preserve case when replacing. Editing views only, not reading view. Takes effect the next time you open the bar.")
+      .setDesc("Adds match case, whole word, regular expression and find in selection, plus preserve case when replacing. Editing views only, not reading view. Takes effect the next time you open the bar.")
       .addToggle((t) => t.setValue(this.plugin.settings.findBarOptions).onChange(async (v) => { this.plugin.settings.findBarOptions = v; await save(); }));
+
+    new Setting(containerEl)
+      .setName("Find in selection when several lines are selected")
+      .setDesc("On: opening the find bar with more than one line selected searches only those lines, which are shaded, instead of putting them in the search box. Off: turn on Find in selection yourself (Alt+L).")
+      .addToggle((t) => t.setValue(this.plugin.settings.findInSelectionAuto).onChange(async (v) => { this.plugin.settings.findInSelectionAuto = v; await save(); }));
 
     this.copyTextSettings(containerEl, save);
     this.featureIndex(index);

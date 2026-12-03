@@ -946,9 +946,9 @@
       await open();
       const findRow = [...bar.searchButtonContainerEl.children].map((e) => e.dataset.option ?? "");
       const replaceRow = [...bar.replaceInputEl.nextElementSibling.children].map((e) => e.dataset.option ?? "");
-      ok(JSON.stringify(findRow) === JSON.stringify(["matchCase", "wholeWord", "regex", "", "", ""]), `find options: buttons in Obsidian's find row: ${JSON.stringify(findRow)}`);
+      ok(JSON.stringify(findRow) === JSON.stringify(["matchCase", "wholeWord", "regex", "inSelection", "", "", ""]), `find options: buttons in Obsidian's find row: ${JSON.stringify(findRow)}`);
       ok(JSON.stringify(replaceRow) === JSON.stringify(["preserveCase", "", ""]), `find options: button in the replace row: ${JSON.stringify(replaceRow)}`);
-      ok(["matchCase", "wholeWord", "regex", "preserveCase"].every((o) => button(o).querySelector("svg")), "find options: every button has an icon");
+      ok(["matchCase", "wholeWord", "regex", "inSelection", "preserveCase"].every((o) => button(o).querySelector("svg")), "find options: every button has an icon");
       ok(bar.searchInputEl.value === "John" && activeDocument.activeElement === bar.searchInputEl, `find options: selected text is filled in: ${bar.searchInputEl.value}`);
       // One row if it fits, and never cut off
       const width = bar.searchContainerEl.style.width;
@@ -963,7 +963,7 @@
       Object.assign(bar.searchContainerEl.style, { width, maxWidth: "", flex: "" });
       ok(rows.join() === "1,true,2,true", `find options: one row at 440px, two at 260px, nothing cut off: ${rows.join()}`);
       await open();
-      ok(bar.searchContainerEl.querySelectorAll(".arvnfig-find-option").length === 4, "find options: opening again doesn't add more buttons");
+      ok(bar.searchContainerEl.querySelectorAll(".arvnfig-find-option").length === 5, "find options: opening again doesn't add more buttons");
 
       cm.dispatch({ selection: { anchor: 0 } });
       ok((await find("john")) === "1 / 4", `find options, all off: ${bar.countEl.getText()}`);
@@ -979,11 +979,11 @@
       // Alt+W, only with the focus in the bar
       key("w");
       ok((await count()).endsWith("/ 4") && !plugin().settings.findOptions.wholeWord, `find options: Alt+W turns whole word off: ${bar.countEl.getText()}`);
-      const scopeKeys = () => bar.scope.keys.filter((k) => ["C", "W", "R", "P"].includes(k.key?.toUpperCase?.())).length;
+      const scopeKeys = () => bar.scope.keys.filter((k) => ["C", "W", "R", "P", "L"].includes(k.key?.toUpperCase?.())).length;
       const inBar = scopeKeys();
       cm.focus();
       await wait(100);
-      ok(inBar === 4 && scopeKeys() === 0, `find options: shortcuts are off while the note has focus: ${inBar}, ${scopeKeys()}`);
+      ok(inBar === 5 && scopeKeys() === 0, `find options: shortcuts are off while the note has focus: ${inBar}, ${scopeKeys()}`);
       bar.searchInputEl.focus();
 
       // Changing an option stays on the same match
@@ -1063,6 +1063,79 @@
       ok((await find("b")) === "1 / 1" && button("regex").style.color === "", "find options: the error clears once the regex is valid");
       await find("");
       ok(!bar.countEl.isShown() && !bar.searchInputEl.hasClass("mod-no-match"), "find options: an empty search shows no count");
+
+      // Find in selection
+      {
+        setAll();
+        const scopeOn = () => button("inSelection").hasClass("is-active");
+        const shaded = () => [...leaf.view.contentEl.querySelectorAll(".arvnfig-find-scope")].map((e) => e.textContent).join("");
+        const lines = "john one\njohn two\njohn three\njohn four";
+        bar.hide();
+        setDoc(lines);
+        const second = lines.indexOf("john two");
+        const third = lines.indexOf("john four") - 1;
+        cm.dispatch({ selection: { anchor: second, head: third } });
+        await open();
+        ok(scopeOn() && bar.searchInputEl.value === "" && /john two/.test(shaded()) && !/one|four/.test(shaded()),
+          `find in selection: on by itself with two lines selected, box left empty, lines shaded: ${JSON.stringify(shaded())}`);
+        ok((await find("john")) === "1 / 2", `find in selection: only matches in the selection: ${bar.countEl.getText()}`);
+        const firstMatch = bar.cursor.current();
+        ok(firstMatch && firstMatch.from.line === 1, `find in selection: starts at the top of the selection: ${JSON.stringify(firstMatch)}`);
+        bar.findNext(); bar.findNext();
+        ok(bar.cursor.current().from.line === 1, "find in selection: next wraps within the selection");
+        bar.replaceInputEl.value = "MARY";
+        bar.replaceAll();
+        ok(doc() === "john one\nMARY two\nMARY three\njohn four", `find in selection: replace all only in the selection: ${JSON.stringify(doc())}`);
+        ok(/MARY two/.test(shaded()) && /MARY three/.test(shaded()), `find in selection: the shading follows the replacements: ${JSON.stringify(shaded())}`);
+        ok((await find("MARY")) === "1 / 2" && (await find("three")) === "1 / 1", "find in selection: still searching the same lines after replacing");
+        cm.dispatch({ changes: { from: 0, insert: "john zero\n" } });
+        ok((await find("MARY")) === "1 / 2" && /MARY two/.test(shaded()), "find in selection: edits above the selection don't move it off its text");
+        await find("^M");
+        ok(bar.countEl.getText() === "0 / 0", `find in selection: options still apply (regex off, so ^ is plain): ${bar.countEl.getText()}`);
+        button("regex").click();
+        ok((await count()) === "1 / 2", `find in selection: regex ^ in the selection: ${bar.countEl.getText()}`);
+        button("regex").click();
+
+        // Alt+L turns it off: the whole note again.
+        await find("john");
+        key("l");
+        ok(!scopeOn() && shaded() === "" && (await count()).endsWith("/ 3"), `find in selection: Alt+L turns it off: ${bar.countEl.getText()}`);
+        // With nothing selected, it can't turn on.
+        cm.dispatch({ selection: { anchor: 0 } });
+        button("inSelection").click();
+        await wait(150);
+        ok(!scopeOn() && [...document.querySelectorAll(".notice")].some((n) => /Select the text to search in/.test(n.textContent)), "find in selection: needs a selection to turn on");
+        // Turned on by hand, with one line selected.
+        const four = cm.state.doc.toString().indexOf("john four");
+        cm.dispatch({ selection: { anchor: four, head: four + 9 } });
+        button("inSelection").click();
+        ok(scopeOn() && (await count()) === "1 / 1", `find in selection: turned on by hand: ${bar.countEl.getText()}`);
+        // Escape closes the bar and ends it.
+        bar.searchInputEl.focus();
+        bar.searchInputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+        await wait(200);
+        ok(!bar.isActive && shaded() === "", `find in selection: Escape closes the bar and clears the shading: ${bar.isActive} ${JSON.stringify(shaded())}`);
+
+        // One line selected: Obsidian fills the box, as before.
+        cm.dispatch({ selection: { anchor: four, head: four + 4 } });
+        await open();
+        ok(!scopeOn() && bar.searchInputEl.value === "john", `find in selection: one line selected fills the box as before: ${bar.searchInputEl.value}`);
+        bar.hide();
+        // Setting off: several lines don't turn it on.
+        plugin().settings.findInSelectionAuto = false;
+        cm.dispatch({ selection: { anchor: 0, head: four } });
+        await open();
+        ok(!scopeOn() && shaded() === "", "find in selection: setting off leaves it for you to turn on");
+        plugin().settings.findInSelectionAuto = true;
+        bar.hide();
+        // The close button clears it too.
+        cm.dispatch({ selection: { anchor: 0, head: four } });
+        await open();
+        bar.searchContainerEl.querySelector(".document-search-close-button").click();
+        await wait(150);
+        ok(shaded() === "", "find in selection: the close button clears the shading");
+        await open();
+      }
 
       // Locked headings still ask
       setAll({ matchCase: true });
