@@ -77,7 +77,7 @@ class ConfirmDeleteModal extends Modal {
   onOpen(): void {
     const n = this.headings.length;
     this.modalEl.addClass("arvnfig-confirm-delete");
-    this.titleEl.setText(this.title ?? `Delete ${n} locked heading${n === 1 ? "" : "s"}?`);
+    this.titleEl.setText(this.title ?? `Delete ${n} strict heading${n === 1 ? "" : "s"}?`);
     const list = this.contentEl.createEl("ul");
     for (const h of this.headings.slice(0, 10)) list.createEl("li", { text: h });
     if (n > 10) list.createEl("li", { text: `…and ${n - 10} more` });
@@ -341,7 +341,7 @@ export function guardHeadingEdit(
   if (plan && s.deleteMode === "ask") hits = hits.filter((h) => !plan.safe.has(h.from));
   if (hits.length > 0 && (s.linkedOnly || s.deleteLinkedOnly)) hits = withLinks(app, state, hits);
   if (hits.length === 0) { proceed(); return; }
-  const what = `${hits.length} locked heading${hits.length === 1 ? "" : "s"}`;
+  const what = `${hits.length} strict heading${hits.length === 1 ? "" : "s"}`;
   if (s.deleteMode === "block") {
     new Notice(`${action} would remove or change ${what}. Nothing was moved.`);
     return;
@@ -461,13 +461,13 @@ export function lockedHeadingsExtension(app: App, getSettings: () => LockedHeadi
   const onBlocked = (tr: Transaction, hits: HeadingLine[]): void => {
     const s = getSettings();
     if (!s.openRenameOnEdit || hits.length > 1) {
-      notice(hits.length > 1 ? "That edit would change several locked headings." : "Heading is locked. Double-click it to rename.");
+      notice(hits.length > 1 ? "That edit would change several strict headings." : "This is a strict heading. Double-click it to rename it.");
       return;
     }
 
     const h = hits[0];
     if (reachesIntoHeading(tr, h)) {
-      if (!pending) notice("That edit reaches into a locked heading. Select inside the heading or outside it.");
+      if (!pending) notice("That edit reaches into a strict heading. Select inside the heading or outside it.");
       return;
     }
     if (pending) {
@@ -504,7 +504,7 @@ export function lockedHeadingsExtension(app: App, getSettings: () => LockedHeadi
     const mode = getSettings().deleteMode;
     if (mode === "allow") return false;
     if (mode === "block") {
-      notice(hits.length > 1 ? "That edit would delete several locked headings." : "That edit would delete a locked heading.");
+      notice(hits.length > 1 ? "That edit would delete several strict headings." : "That edit would delete a strict heading.");
       return true;
     }
     if (modalOpen()) return true;
@@ -530,7 +530,7 @@ export function lockedHeadingsExtension(app: App, getSettings: () => LockedHeadi
     let hits = massEditHits(tr);
     if (hits.length > 0 && s.linkedOnly) hits = linkedHits(tr.startState, hits);
     if (hits.length === 0) return false;
-    const what = `${hits.length} locked heading${hits.length === 1 ? "" : "s"}`;
+    const what = `${hits.length} strict heading${hits.length === 1 ? "" : "s"}`;
     if (s.massEditMode === "block") {
       notice(`${source} would change ${what}. Nothing was replaced.`);
       return true;

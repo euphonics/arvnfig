@@ -240,7 +240,7 @@
   delAll();
   await wait(500);
   let cbx = confirmBox();
-  ok(doc() === doc2 && cbx && /2 locked headings/.test(cbx.textContent) && /1 link points/.test(cbx.textContent), `ask: box lists headings + links: ${cbx && JSON.stringify(cbx.textContent)}`);
+  ok(doc() === doc2 && cbx && /2 strict headings/.test(cbx.textContent) && /1 link points/.test(cbx.textContent), `ask: box lists headings + links: ${cbx && JSON.stringify(cbx.textContent)}`);
   click(cbx, "button.mod-cancel");
   await wait(200);
   ok(doc() === doc2 && !confirmBox(), "ask: Cancel keeps text");
@@ -287,7 +287,7 @@
   delAll();
   await wait(500);
   cbx = confirmBox();
-  ok(doc() === doc2 && cbx && /Delete 1 locked heading\?/.test(cbx.textContent) && /## Beta/.test(cbx.textContent) && !/Alpha/.test(cbx.textContent), `deleteLinkedOnly: box lists only the linked heading: ${cbx && JSON.stringify(cbx.textContent)}`);
+  ok(doc() === doc2 && cbx && /Delete 1 strict heading\?/.test(cbx.textContent) && /## Beta/.test(cbx.textContent) && !/Alpha/.test(cbx.textContent), `deleteLinkedOnly: box lists only the linked heading: ${cbx && JSON.stringify(cbx.textContent)}`);
   click(cbx, "button.mod-cancel");
   await wait(200);
   st.deleteLinkedOnly = false;
@@ -321,7 +321,7 @@
   replaceAll("oo", "aa");
   await wait(500);
   cbx = confirmBox();
-  ok(doc() === doc3 && cbx && /Find and replace would change 1 locked heading/.test(cbx.textContent) && /# Foo heading/.test(cbx.textContent), `find/replace ask: box shows heading: ${cbx && JSON.stringify(cbx.textContent)}`);
+  ok(doc() === doc3 && cbx && /Find and replace would change 1 strict heading/.test(cbx.textContent) && /# Foo heading/.test(cbx.textContent), `find/replace ask: box shows heading: ${cbx && JSON.stringify(cbx.textContent)}`);
   click(cbx, "button.mod-cancel");
   await wait(200);
   ok(doc() === doc3, "find/replace ask: Cancel keeps text");
@@ -364,7 +364,7 @@
   const fakePlugin = eval("(function (ed, v) { ed.setValue(v); })\n//# sourceURL=plugin:fake-replacer");
   fakePlugin(leaf.view.editor, doc3.replace(/oo/g, "aa"));
   await wait(500);
-  ok(doc() === doc3 && /fake-replacer would change 1 locked heading/.test(confirmBox()?.textContent ?? ""), `listed plugin: held, box opens: ${JSON.stringify(confirmBox()?.textContent)}`);
+  ok(doc() === doc3 && /fake-replacer would change 1 strict heading/.test(confirmBox()?.textContent ?? ""), `listed plugin: held, box opens: ${JSON.stringify(confirmBox()?.textContent)}`);
   click(confirmBox(), "button.mod-cancel");
   await wait(200);
   st.massEditPlugins = "";
@@ -1309,6 +1309,54 @@
       delete clip.writeText;
       const f2 = app.vault.getAbstractFileByPath(image);
       if (f2) await app.vault.delete(f2);
+    }
+  }
+
+  // Settings: the index of features at the top.
+  {
+    app.setting.open();
+    app.setting.openTabById("arvnfig");
+    await wait(800);
+    try {
+      const tab = app.setting.activeTab;
+      const first = tab.containerEl.querySelector(".setting-item");
+      const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
+      ok(first?.textContent.startsWith("Features") && rows.length === 9, `settings index: at the top, 9 features: ${rows.length}`);
+      const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
+      ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
+      // Every arrow goes to a setting further down.
+      const jumps = rows.map((r) => r.querySelector('[aria-label="Go to its settings"]')).filter(Boolean);
+      const scroller = tab.containerEl.closest(".vertical-tab-content") ?? tab.containerEl;
+      let moved = 0;
+      for (const b of jumps) {
+        scroller.scrollTop = 0;
+        b.click();
+        await wait(700);
+        if (scroller.scrollTop > 0) moved++;
+      }
+      ok(jumps.length === 6 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
+      const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
+      const found = [];
+      for (const [name, b] of keys) {
+        app.setting.openTabById("arvnfig");
+        await wait(400);
+        const again = [...app.setting.activeTab.containerEl.querySelectorAll(".arvnfig-feature")]
+          .find((r) => r.querySelector(".setting-item-name").textContent === name)
+          .querySelector('[aria-label="Set hotkeys for its commands"]');
+        again.click();
+        await wait(500);
+        const shown = [...app.setting.activeTab.containerEl.querySelectorAll(".setting-item-name")]
+          .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
+        found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
+      }
+      ok(keys.length === 6 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      app.setting.openTabById("arvnfig");
+      await wait(400);
+      const text = app.setting.activeTab.containerEl.textContent;
+      ok(!/locked/i.test(text.replace(/blocked/gi, "")), `settings: strict headings, never "locked": ${(text.match(/.{0,30}locked.{0,30}/i) ?? [""])[0]}`);
+    } finally {
+      app.setting.close();
     }
   }
 

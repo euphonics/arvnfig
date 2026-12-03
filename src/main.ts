@@ -93,7 +93,7 @@ export default class ArvnfigPlugin extends Plugin {
     new Notice(
       nowOn
         ? `Strict headings on for "${file.basename}".`
-        : `Strict headings off for "${file.basename}".` + (vaultWide ? " (Still locked: vault-wide setting is on.)" : ""),
+        : `Strict headings off for "${file.basename}".` + (vaultWide ? " (Still on: the vault-wide setting is on.)" : ""),
     );
   }
 
@@ -114,6 +114,30 @@ export default class ArvnfigPlugin extends Plugin {
   }
 }
 
+/** Each feature in the index at the top of the settings. */
+const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string }[] = [
+  { name: "Strict headings", desc: "Headings can't be typed over. Renaming one updates the links to it, and deleting one asks first.", setting: "Strict headings", hotkeys: "Arvnfig: Toggle strict" },
+  { name: "Links in the Rename heading box", desc: "The Rename heading box lists every link to the heading.", setting: "Rename heading" },
+  { name: "Find headings by their parent headings", desc: "After [[#, type words from a heading's parent headings, then the heading.", setting: "Find headings by their parent headings" },
+  { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
+  { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
+  { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
+  { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
+  { name: "Find options", desc: "Match case, whole word, regex and preserve case in Obsidian's find bar.", setting: "Find and replace" },
+  { name: "Copy as rich text / clean text", desc: "Copy with real formatting for other apps, or as plain text without Markdown.", setting: "Copy as clean text", hotkeys: "Arvnfig: Copy as" },
+];
+
+/** Open Settings → Hotkeys, searched for some commands. */
+function openHotkeys(app: App, query: string): void {
+  const setting = (app as unknown as { setting: { openTabById(id: string): void; activeTab?: { searchComponent?: { setValue(v: string): void; inputEl?: HTMLInputElement } } } }).setting;
+  setting.openTabById("hotkeys");
+  const search = setting.activeTab?.searchComponent;
+  if (!search) return;
+  search.setValue(query);
+  // The tab lists what matches when the box reports a change.
+  search.inputEl?.dispatchEvent(new Event("input"));
+}
+
 class ArvnfigSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: ArvnfigPlugin) {
     super(app, plugin);
@@ -124,11 +148,13 @@ class ArvnfigSettingTab extends PluginSettingTab {
     containerEl.empty();
     const s = this.plugin.settings.lockedHeadings;
     const save = () => this.plugin.saveSettings();
+    // Filled in once the sections below exist, so it can jump to them.
+    const index = containerEl.createDiv({ cls: "arvnfig-feature-index" });
 
-    new Setting(containerEl).setName("Locked headings").setHeading();
+    new Setting(containerEl).setName("Strict headings").setHeading();
 
     new Setting(containerEl)
-      .setName("Enable locked headings")
+      .setName("Enable strict headings")
       .setDesc("Typing can't change an existing heading directly. Rename it with the Rename heading box (updates links): double-click it, or just start typing in it.")
       .addToggle((t) => t.setValue(s.enabled).onChange(async (v) => { s.enabled = v; await save(); }));
 
@@ -139,7 +165,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Property name")
-      .setDesc("Notes with this property set to true get locked headings.")
+      .setDesc("Notes with this property set to true get strict headings.")
       .addText((t) => t.setValue(s.property).onChange(async (v) => { s.property = v.trim() || "strict-headings"; await save(); }));
 
     new Setting(containerEl)
@@ -161,12 +187,12 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(s.deleteLinkedOnly).onChange(async (v) => { s.deleteLinkedOnly = v; await save(); }));
 
     new Setting(containerEl)
-      .setName("Only lock headings that links point to")
-      .setDesc("On: headings with no links pointing to them can be typed in, deleted and double-clicked like normal text. Headings with links stay locked.")
+      .setName("Only make headings strict when links point to them")
+      .setDesc("On: headings with no links pointing to them can be typed in, deleted and double-clicked like normal text. Headings with links stay strict.")
       .addToggle((t) => t.setValue(s.linkedOnly).onChange(async (v) => { s.linkedOnly = v; await save(); }));
 
     new Setting(containerEl)
-      .setName("When find and replace changes locked headings")
+      .setName("When find and replace changes strict headings")
       .setDesc("Covers Obsidian's find and replace and the plugins listed below. Ask first: shows the headings and how many links to them would break. Block: nothing is replaced. Allow: replaces without asking.")
       .addDropdown((d) => d
         .addOptions({ ask: "Ask first", block: "Block", allow: "Allow" })
@@ -186,7 +212,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Show links in the Rename heading box")
-      .setDesc("Lists every link that points to the heading, with its note and line, below the text box. Rename heading updates them all. Click one to open it. Works in every note, locked or not.")
+      .setDesc("Lists every link that points to the heading, with its note and line, below the text box. Rename heading updates them all. Click one to open it. Works in every note, with strict headings or not.")
       .addToggle((t) => t.setValue(this.plugin.settings.renameLinks).onChange(async (v) => { this.plugin.settings.renameLinks = v; await save(); }));
 
     new Setting(containerEl).setName("Links").setHeading();
@@ -198,7 +224,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Update links when you push a heading to another note")
-      .setDesc("In notes with locked headings, links to a whole heading you push to another note are changed to point there. If any link can't be updated, the delete setting above decides (ask first, block or allow). Off: links aren't changed.")
+      .setDesc("In notes with strict headings, links to a whole heading you push to another note are changed to point there. If any link can't be updated, the delete setting above decides (ask first, block or allow). Off: links aren't changed.")
       .addToggle((t) => t.setValue(this.plugin.settings.updatePushedLinks).onChange(async (v) => { this.plugin.settings.updatePushedLinks = v; await save(); }));
 
     new Setting(containerEl).setName("Find and replace").setHeading();
@@ -209,6 +235,29 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(this.plugin.settings.findBarOptions).onChange(async (v) => { this.plugin.settings.findBarOptions = v; await save(); }));
 
     this.copyTextSettings(containerEl, save);
+    this.featureIndex(index);
+  }
+
+  /** What the plugin does, at the top, with a way to each feature's settings and hotkeys. */
+  private featureIndex(el: HTMLElement): void {
+    const settingNamed = (name: string) => Array.from(this.containerEl.querySelectorAll<HTMLElement>(".setting-item"))
+      .find((item) => item.querySelector(".setting-item-name")?.textContent === name);
+    new Setting(el).setName("Features").setHeading()
+      .setDesc("What Arvnfig does. The arrow goes to a feature's settings; the keyboard opens Hotkeys for its commands.");
+    for (const f of FEATURES) {
+      const row = new Setting(el).setName(f.name).setDesc(f.desc);
+      row.settingEl.addClass("arvnfig-feature");
+      const target = f.setting ? settingNamed(f.setting) : undefined;
+      if (target) {
+        row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Go to its settings").onClick(() => {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }));
+      }
+      if (f.hotkeys) {
+        const query = f.hotkeys;
+        row.addExtraButton((b) => b.setIcon("keyboard").setTooltip("Set hotkeys for its commands").onClick(() => openHotkeys(this.app, query)));
+      }
+    }
   }
 
   /** Settings for Copy as clean text and Copy as rich text. */
