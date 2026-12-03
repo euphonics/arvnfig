@@ -8,6 +8,7 @@ import {
 } from "./features/lockedHeadings";
 import { registerRenameLinks } from "./features/renameLinks";
 import { registerHeadingPathSuggest } from "./features/headingPathSuggest";
+import { registerAliasHash } from "./features/aliasHash";
 import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
@@ -25,6 +26,8 @@ interface ArvnfigSettings {
   headingPathSuggest: boolean;
   /** Update links to headings pushed from a strict-headings note to another note. */
   updatePushedLinks: boolean;
+  /** Typing # on an alias in the [[link suggestions links the note, without the alias. */
+  aliasHash: boolean;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -42,6 +45,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   renameLinks: true,
   headingPathSuggest: true,
   updatePushedLinks: true,
+  aliasHash: true,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -58,6 +62,7 @@ export default class ArvnfigPlugin extends Plugin {
     this.addSettingTab(new ArvnfigSettingTab(this.app, this));
     registerRenameLinks(this, () => this.settings.renameLinks);
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
+    registerAliasHash(this, () => this.settings.aliasHash);
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -123,6 +128,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Strict headings", desc: "Headings can't be typed over. Renaming one updates the links to it, and deleting one asks first.", setting: "Strict headings", hotkeys: "Arvnfig: Toggle strict" },
   { name: "Links in the Rename heading box", desc: "The Rename heading box lists every link to the heading.", setting: "Rename heading" },
   { name: "Find headings by their parent headings", desc: "After [[#, type words from a heading's parent headings, then the heading.", setting: "Find headings by their parent headings" },
+  { name: "Heading links without the alias", desc: "Typing # on an alias in the [[ suggestions links the note, so the heading shows.", setting: "Heading links don't keep an alias" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -225,6 +231,11 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Find headings by their parent headings")
       .setDesc("After [[# or [[Note#, type words from the parent headings and then the heading, in order. E.g. [[#act 1 part 2 heading 3 finds \"My heading 3\" under \"Act 1\" › \"Part 2\". Needs at least two words; otherwise Obsidian's own suggestions show.")
       .addToggle((t) => t.setValue(this.plugin.settings.headingPathSuggest).onChange(async (v) => { this.plugin.settings.headingPathSuggest = v; await save(); }));
+
+    new Setting(containerEl)
+      .setName("Heading links don't keep an alias")
+      .setDesc("In Obsidian's [[ link suggestions, typing # takes the highlighted suggestion and starts a heading link. If it's an alias, Obsidian keeps the alias, so [[Jen gives [[Jen (character)#|Jen]] and the heading never shows. On: # links the note itself, [[Jen (character)#]]. Enter and Tab still keep the alias.")
+      .addToggle((t) => t.setValue(this.plugin.settings.aliasHash).onChange(async (v) => { this.plugin.settings.aliasHash = v; await save(); }));
 
     new Setting(containerEl)
       .setName("Update links when you push a heading to another note")

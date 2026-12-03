@@ -1385,6 +1385,76 @@
     }
   }
 
+  // Heading links without the alias: # on an alias in Obsidian's [[ suggestions.
+  {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const target = "Jennifer (alias test target).md";
+    const old = app.vault.getAbstractFileByPath(target);
+    if (old) await app.vault.delete(old);
+    const tf = await app.vault.create(target, "---\naliases:\n  - Jenny\n---\n# Backstory\ntext\n");
+    await wait(800);
+    const type = async (text) => {
+      for (const ch of text) {
+        const at = cm.state.selection.main.head;
+        cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+        await wait(60);
+      }
+      await wait(600);
+    };
+    const press = async (key, code) => {
+      cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, code, shiftKey: key === "#", bubbles: true, cancelable: true }));
+      await wait(400);
+    };
+    const fresh = async () => {
+      document.querySelectorAll(".suggestion-container").forEach(() => cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })));
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "" }, selection: { anchor: 0 } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      cm.focus();
+      await wait(200);
+    };
+    const saved = plugin().settings.aliasHash;
+    try {
+      await fresh();
+      await type("[[Jenny");
+      const top = document.querySelector(".suggestion-container .suggestion-item.is-selected")?.textContent ?? "";
+      await press("#", "Digit3");
+      ok(/^Jenny/.test(top) && /(^|\n)\[\[Jennifer \(alias test target\)#\]\]$/.test(doc()), `alias links: # on an alias links the note, no alias: ${JSON.stringify(doc())} (top: ${top})`);
+      await press("Enter", "Enter");
+      ok(doc().endsWith("[[Jennifer (alias test target)#Backstory]]") && !doc().includes("|"), `alias links: then a heading can be picked: ${JSON.stringify(doc())}`);
+
+      await fresh();
+      await type("[[Jenny");
+      await press("Enter", "Enter");
+      ok(doc() === "[[Jennifer (alias test target)|Jenny]]", `alias links: Enter still keeps the alias: ${JSON.stringify(doc())}`);
+
+      plugin().settings.aliasHash = false;
+      await fresh();
+      await type("[[Jenny");
+      await press("#", "Digit3");
+      ok(doc() === "[[Jennifer (alias test target)#|Jenny]]", `alias links: setting off, Obsidian's own way: ${JSON.stringify(doc())}`);
+      plugin().settings.aliasHash = true;
+
+      await plugin().saveSettings();
+      await app.plugins.disablePlugin("arvnfig");
+      await fresh();
+      await type("[[Jenny");
+      await press("#", "Digit3");
+      ok(doc() === "[[Jennifer (alias test target)#|Jenny]]", `alias links: unloading puts Obsidian's back: ${JSON.stringify(doc())}`);
+      await app.plugins.enablePlugin("arvnfig");
+      await wait(800);
+      await fresh();
+      await type("[[Jenny");
+      await press("#", "Digit3");
+      ok(doc() === "[[Jennifer (alias test target)#]]", `alias links: works again after loading: ${JSON.stringify(doc())}`);
+    } finally {
+      if (!app.plugins.plugins.arvnfig) await app.plugins.enablePlugin("arvnfig");
+      plugin().settings.aliasHash = saved;
+      await plugin().saveSettings();
+      await fresh();
+      await app.vault.delete(tf);
+    }
+  }
+
   // Settings: the index of features at the top.
   {
     app.setting.open();
@@ -1394,7 +1464,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 9, `settings index: at the top, 9 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 10, `settings index: at the top, 10 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -1407,7 +1477,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 6 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 7 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
