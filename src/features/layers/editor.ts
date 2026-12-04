@@ -40,7 +40,8 @@ export function layersEditor(isHidden: (path: string, name: string) => boolean, 
       }
       if (hidden) out.push(revealed.range(s.from, s.to));
       for (const [a, b] of [[s.from, s.openTo], [s.closeFrom, s.to]]) {
-        if (!live) out.push(sourceTag.range(a, b));
+        // A hidden layer the cursor shows keeps its tags in view, so it's clear what it is.
+        if (!live || hidden) out.push(sourceTag.range(a, b));
         else if (!touches(a, b)) out.push(hiddenTag.range(a, b));
       }
     }

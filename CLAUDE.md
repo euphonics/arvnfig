@@ -8,9 +8,25 @@ the wish list in `Arvnfig wishlist.md`.
 
 1. **Develop** here, in `C:\Users\arunc\Code\arvnfig`.
 2. **Test in the Dev vault** (`C:\Users\arunc\Code\Obsidian Dev Vault\Dev`,
-   CLI `obsidian vault=Dev`): `npm run install-vault`, then
-   `obsidian vault=Dev eval code="eval(require('fs').readFileSync('C:/Users/arunc/Code/arvnfig/test/obsidian-tests.js','utf8'))"`.
-   Never test in the Notes vault.
+   CLI `obsidian vault=Dev`): `npm run install-vault`, then run the suite with
+   `test/run.ps1` from PowerShell. It prints only failures, skips and the
+   counts, and warns if the test note wasn't restored. Never test in the
+   Notes vault.
+   - **While working on a feature, run only its section:**
+     `& test/run.ps1 -Only layers` (several: `-Only find,copy`). Sections:
+     `strict`, `tabs`, `sync`, `push`, `panes`, `find`, `copy`, `alias`,
+     `layers`, `settings`. One section takes about 15–50 seconds; all of them
+     about 3 minutes.
+   - **Run every section once** (`& test/run.ps1`) before step 3, and only
+     then.
+   - The tests outside Obsidian (`npm run test:clean`, `test:find`,
+     `test:layers`, `test:regions`) take seconds: run the one for the code
+     you changed.
+   - A new feature gets its own section: a block wrapped in
+     `if (want("name")) { … }` in `test/obsidian-tests.js`, with its name
+     added to `SECTIONS` there and in `test/run.ps1`'s comment.
+   - Check that an edit to a test went in before running it again: a failed
+     edit means rerunning the old test.
 3. **When confident** (tests pass in Dev), do both, without asking:
    `npm run install-notes` (copies the build into the Notes vault, where the
    author verifies it) and commit + push to GitHub.

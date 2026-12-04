@@ -27,10 +27,20 @@
   const doc = () => cm.state.doc.toString();
   const lineOf = (t) => { for (let i = 1; i <= cm.state.doc.lines; i++) if (cm.state.doc.line(i).text === t) return cm.state.doc.line(i); };
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
+  // Run some sections only: set window.__arvnOnly to names separated by commas
+  // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "settings"];
+  const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  window.__arvnOnly = null;
+  const unknown = only.filter((x) => !SECTIONS.includes(x));
+  if (unknown.length) { await app.vault.modify(f, original); return `ERROR unknown section: ${unknown.join(", ")}. Sections: ${SECTIONS.join(", ")}`; }
+  const want = (name) => only.length === 0 || only.includes(name);
+  out.push(`Sections: ${only.length ? only.join(", ") : "all"}`);
   const savedSettings = { ...app.plugins.plugins.arvnfig.settings.lockedHeadings };
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, { vaultWide: false, linkedOnly: false, deleteLinkedOnly: false, openRenameOnEdit: true });
 
   try {
+  if (want("strict")) {
   // 1. Moving the cursor through a heading is normal
   let h = lineOf("## Some Heading");
   cm.dispatch({ selection: { anchor: h.from + 5 } });
@@ -399,8 +409,9 @@
   ok(trig("[[Strict Heading Test#act 2 heading") !== null, "[[Note# form triggers");
   ok(trig("[[#zzz qqq") === null, "no match: left to Obsidian's suggestions");
 
+  }
   // --- Close tabs to the right / left (only the active tab's group; pinned stay) ---
-  {
+  if (want("tabs")) {
     const ws = app.workspace;
     const groupA = ws.getLeaf("split").parent; // a new tab group, so the user's tabs are untouched
     const a = [groupA.children[0]];
@@ -433,7 +444,7 @@
   }
 
   // --- Sync pane position (other panes on the same note jump to the focused one) ---
-  {
+  if (want("sync")) {
     const ws = app.workspace;
     const path = "Sync Pane Test.md";
     const body = Array.from({ length: 12000 }, (_, i) => `Line ${i + 1} of the sync pane test.`).join("\n");
@@ -493,7 +504,7 @@
   }
 
   // --- Push text to the bottom of this note / another note ---
-  {
+  if (want("push")) {
     const ws = app.workspace;
     const HERE = "arvnfig:push-to-bottom-of-this-note", THERE = "arvnfig:push-to-bottom-of-another-note";
     const make = async (path, text) => {
@@ -787,7 +798,7 @@
   }
 
   // --- Even out panes ---
-  {
+  if (want("panes")) {
     const ws = app.workspace;
     const EVEN = "arvnfig:even-out-panes";
     const size = (n, side) => n.containerEl.getBoundingClientRect()[side];
@@ -925,7 +936,7 @@
   }
 
   // Find bar options, on Obsidian's own find and replace bar.
-  {
+  if (want("find")) {
     const plugin = () => app.plugins.plugins.arvnfig;
     const savedOptions = { ...plugin().settings.findOptions };
     const savedOn = plugin().settings.findBarOptions;
@@ -1182,7 +1193,7 @@
   }
 
   // Copy as rich text / clean text. The clipboard is stood in for, except once.
-  {
+  if (want("copy")) {
     const clip = navigator.clipboard;
     const got = {};
     const standIn = () => {
@@ -1386,7 +1397,7 @@
   }
 
   // Heading links without the alias: # on an alias in Obsidian's [[ suggestions.
-  {
+  if (want("alias")) {
     const plugin = () => app.plugins.plugins.arvnfig;
     const target = "Jennifer (alias test target).md";
     const old = app.vault.getAbstractFileByPath(target);
@@ -1456,7 +1467,7 @@
   }
 
   // Layers
-  {
+  if (want("layers")) {
     const plugin = () => app.plugins.plugins.arvnfig;
     const savedNotes = JSON.parse(JSON.stringify(plugin().settings.layerNotes ?? {}));
     const path = leaf.view.file.path;
@@ -1478,6 +1489,8 @@
       // Another note may have been active: come back to the test note.
       app.workspace.setActiveLeaf(leaf, { focus: true });
       await panel.refresh();
+      // Focusing the note can put the cursor back where it was; on a layer, that shows it.
+      cm.dispatch({ selection: { anchor: 0 } });
       await wait(200);
       const box = (name) => panel.contentEl.querySelector(`.arvnfig-layers-row[data-layer="${name}"] input`);
       const rows = [...panel.contentEl.querySelectorAll(".arvnfig-layers-row")].map((r) => r.dataset.layer);
@@ -1604,7 +1617,7 @@
   }
 
   // Settings: the index of features at the top.
-  {
+  if (want("settings")) {
     app.setting.open();
     app.setting.openTabById("arvnfig");
     await wait(800);
