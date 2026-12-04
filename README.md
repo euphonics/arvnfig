@@ -8,6 +8,7 @@ Personal Obsidian plugin (id `arvnfig`).
 - Push selection to the bottom of this note / another note: two commands that move the selection (or the current line) to the end of a note. Respects strict headings. In notes with strict headings, links to a whole heading pushed to another note are updated (setting). Undoing a push to another note says what's left there.
 - Even out panes: one command that snaps panes to an even split. Columns win over rows: with any panes side by side, only widths change; with stacked panes only, heights do. Columns are even across the window, ribbon included, so two columns meet in the center.
 - Find options: match case, whole word, regex, find in selection and preserve case buttons in Obsidian's own find and replace bar (editing views). Alt+C / W / R / L / P while the bar has focus (Cmd+Option on a Mac). Opening the bar with several lines selected finds in them.
+- Layers: text between `[l name]` and `[/l]` is on a layer (layers nest and repeat). The Layers panel (ribbon icon) shows and hides them, with groups made by dragging and if/then rules. Hidden layers fold away in the editor (the cursor shows them), and are left out of reading view and the copy commands.
 - Copy as rich text / clean text: two commands that copy the selection, or the whole note without its properties. Rich text pastes as real headings, bold, links, lists and tables. Clean text has no Markdown and keeps link aliases, not targets.
 - Heading-path link suggestions: after `[[#` or `[[Note#`, type words from parent headings then the heading, in order.
 
@@ -25,4 +26,4 @@ npm run release -- 0.1.1  # tag and publish a GitHub release (for BRAT users)
 
 In Obsidian, install BRAT, then **BRAT: Add a beta plugin for testing** and enter `euphonics/arvnfig`.
 
-Tests run inside Obsidian: see `test/obsidian-tests.js`. Matching and replacement for the find options: `npm run test:find`. Clean text: `npm run test:clean`.
+Tests run inside Obsidian: see `test/obsidian-tests.js`. Matching and replacement for the find options: `npm run test:find`. Clean text: `npm run test:clean`. Layers: `npm run test:layers`.

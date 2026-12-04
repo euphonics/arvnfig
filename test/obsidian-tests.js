@@ -1455,6 +1455,154 @@
     }
   }
 
+  // Layers
+  {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const savedNotes = JSON.parse(JSON.stringify(plugin().settings.layerNotes ?? {}));
+    const path = leaf.view.file.path;
+    const body2 = "Intro.\n\nMy text.  [l layer1]My text that is part of [l layer2]layer 2 and[/l] and layer 1. [/l]My other text.\n\n[l scene b]\nA whole line.\n[/l]\nAfter.";
+    const lineText = (start) => [...cm.contentDOM.querySelectorAll(".cm-line")].map((e) => e.textContent).find((t) => t.startsWith(start)) ?? "(none)";
+    const shownText = () => [...cm.contentDOM.querySelectorAll(".cm-line")].map((e) => e.textContent).join("\n");
+    let panelLeaf = null;
+    try {
+      delete plugin().settings.layerNotes[path];
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body2 }, selection: { anchor: 0 } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(400);
+      ok(lineText("My text") === "My text.  My text that is part of layer 2 and and layer 1. My other text.", `layers: all shown, tags hidden: ${JSON.stringify(lineText("My text"))}`);
+
+      app.commands.executeCommandById("arvnfig:open-layers-panel");
+      await wait(800);
+      panelLeaf = app.workspace.getLeavesOfType("arvnfig-layers")[0];
+      const panel = panelLeaf?.view;
+      // Another note may have been active: come back to the test note.
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await panel.refresh();
+      await wait(200);
+      const box = (name) => panel.contentEl.querySelector(`.arvnfig-layers-row[data-layer="${name}"] input`);
+      const rows = [...panel.contentEl.querySelectorAll(".arvnfig-layers-row")].map((r) => r.dataset.layer);
+      ok(JSON.stringify(rows) === JSON.stringify(["layer1", "layer2", "scene b"]), `layers panel: lists the note's layers in order: ${JSON.stringify(rows)}`);
+
+      box("layer2").click();
+      await wait(300);
+      ok(lineText("My text") === "My text.  My text that is part of  and layer 1. My other text.", `layers: unchecking layer2 hides it: ${JSON.stringify(lineText("My text"))}`);
+      box("layer1").click();
+      await wait(300);
+      ok(lineText("My text") === "My text.  My other text.", `layers: both unchecked: ${JSON.stringify(lineText("My text"))}`);
+      ok(plugin().settings.layerNotes[path]?.hidden.length === 2, "layers: saved for the note");
+
+      // The cursor on a hidden layer shows it, faded.
+      const at = cm.state.doc.toString().indexOf("[l layer1]");
+      cm.dispatch({ selection: { anchor: at } });
+      await wait(250);
+      ok(lineText("My text").includes("[l layer1]My text that is part of") && !!cm.contentDOM.querySelector(".arvnfig-layer-revealed"), `layers: the cursor shows a hidden layer: ${JSON.stringify(lineText("My text"))}`);
+      cm.dispatch({ selection: { anchor: 0 } });
+      await wait(250);
+      ok(lineText("My text") === "My text.  My other text.", "layers: hidden again when the cursor leaves");
+
+      // A layer on lines of its own leaves no blank line.
+      box("scene b").click();
+      await wait(300);
+      ok(shownText() === "Intro.\n\nMy text.  My other text.\n\nAfter.", `layers: a layer on its own lines folds away whole: ${JSON.stringify(shownText())}`);
+
+      // Show all / hide all
+      [...panel.contentEl.querySelectorAll(".arvnfig-layers-button")].find((b) => b.textContent === "Show all").click();
+      await wait(300);
+      ok((plugin().settings.layerNotes[path]?.hidden.length ?? 0) === 0 && lineText("My text").includes("layer 2 and"), "layers: Show all");
+      app.commands.executeCommandById("arvnfig:hide-all-layers");
+      await wait(500);
+      ok(plugin().settings.layerNotes[path]?.hidden.length === 3, `layers: Hide all command: ${JSON.stringify(plugin().settings.layerNotes[path]?.hidden)}`);
+      app.commands.executeCommandById("arvnfig:show-all-layers");
+      await wait(500);
+
+      // Groups: drag a layer onto "start a group", then another onto that group.
+      const drag = (layer, target) => {
+        const dt = new DataTransfer();
+        panel.contentEl.querySelector(`.arvnfig-layers-row[data-layer="${layer}"]`).dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+        target().dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+        target().dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      };
+      drag("layer1", () => panel.contentEl.querySelector(".arvnfig-layers-new-group"));
+      await wait(300);
+      drag("scene b", () => panel.contentEl.querySelector('.arvnfig-layers-group[data-group="Group 1"]'));
+      await wait(300);
+      const groups = plugin().settings.layerNotes[path]?.groups;
+      ok(JSON.stringify(groups) === JSON.stringify([{ name: "Group 1", layers: ["layer1", "scene b"] }]), `layers groups: made by dragging: ${JSON.stringify(groups)}`);
+      const groupBox = () => panel.contentEl.querySelector('.arvnfig-layers-group[data-group="Group 1"] .arvnfig-layers-group-head input[type="checkbox"]');
+      groupBox().click();
+      await wait(300);
+      ok(JSON.stringify(plugin().settings.layerNotes[path].hidden.sort()) === JSON.stringify(["layer1", "scene b"]) && !groupBox().checked, "layers groups: the group checkbox hides its layers");
+      box("layer1").click();
+      await wait(300);
+      ok(groupBox().indeterminate, "layers groups: partly shown group shows a dash");
+      // Rename the group: double-click its name.
+      panel.contentEl.querySelector(".arvnfig-layers-group-name").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await wait(100);
+      const input = panel.contentEl.querySelector(".arvnfig-layers-rename");
+      input.value = "Side character";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await wait(300);
+      ok(plugin().settings.layerNotes[path].groups[0].name === "Side character", "layers groups: renamed by double-clicking");
+      drag("scene b", () => panel.contentEl.querySelector(".arvnfig-layers-group.is-ungrouped"));
+      await wait(300);
+      ok(JSON.stringify(plugin().settings.layerNotes[path].groups[0].layers) === JSON.stringify(["layer1"]), "layers groups: dragged back out");
+
+      // Rules: if layer1 is shown, hide layer2 and show scene b.
+      const cfg = plugin().settings.layerNotes[path];
+      cfg.hidden = ["layer1"];
+      cfg.rules = [{ when: { kind: "layer", name: "layer1", shown: true }, then: [{ show: false, kind: "layer", name: "layer2" }, { show: true, kind: "layer", name: "scene b" }] }];
+      // And the other way: if layer2 is shown, hide the group (layer1).
+      cfg.rules.push({ when: { kind: "layer", name: "layer2", shown: true }, then: [{ show: false, kind: "group", name: "Side character" }] });
+      cfg.hidden.push("scene b");
+      await plugin().saveSettings();
+      panel.draw();
+      box("layer1").click();
+      await wait(300);
+      ok(JSON.stringify(plugin().settings.layerNotes[path].hidden.sort()) === JSON.stringify(["layer2"]), `layers rules: showing layer1 hides layer2 and shows scene b: ${JSON.stringify(plugin().settings.layerNotes[path].hidden)}`);
+      box("layer2").click();
+      await wait(300);
+      ok(JSON.stringify(plugin().settings.layerNotes[path].hidden.sort()) === JSON.stringify(["layer1"]), `layers rules: showing layer2 hides the group, and rules don't loop: ${JSON.stringify(plugin().settings.layerNotes[path].hidden)}`);
+      ok(panel.contentEl.querySelectorAll(".arvnfig-layers-rule").length === 2 && panel.contentEl.querySelectorAll(".arvnfig-layers-rule select").length === 10, "layers rules: shown in the panel");
+      [...panel.contentEl.querySelectorAll(".arvnfig-layers-button")].find((b) => b.textContent === "Add rule").click();
+      await wait(200);
+      ok(plugin().settings.layerNotes[path].rules.length === 3, "layers rules: Add rule");
+
+      // Copy leaves out hidden layers and the tags.
+      const got = {};
+      navigator.clipboard.writeText = async (t) => { got.text = t; };
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      cm.dispatch({ selection: { anchor: 0 } });
+      app.commands.executeCommandById("arvnfig:copy-as-clean-text");
+      await wait(400);
+      delete navigator.clipboard.writeText;
+      ok(got.text?.includes("My text.  My other text.") && !/\[l |\[\/l\]/.test(got.text), `layers: copy leaves out hidden layers and tags: ${JSON.stringify(got.text)}`);
+
+      // Reading view
+      await leaf.setViewState({ type: "markdown", state: { file: path, mode: "preview" } });
+      await wait(900);
+      const reading = () => leaf.view.previewMode.containerEl.querySelector(".markdown-preview-sizer")?.textContent.replace(/\s+/g, " ") ?? "";
+      ok(/My text\. My other text\./.test(reading()) && !/\[l |\[\/l\]|layer 1\./.test(reading()), `layers: reading view leaves out hidden layers: ${JSON.stringify(reading().slice(0, 160))}`);
+      box("layer1").click();
+      await wait(800);
+      ok(/and layer 1\./.test(reading()) && !/\[l /.test(reading()), `layers: reading view updates when a layer is shown: ${JSON.stringify(reading().slice(0, 160))}`);
+      await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
+      await wait(600);
+
+      // Setting off: tags show and nothing is hidden.
+      plugin().settings.layers = false;
+      cm.dispatch({ selection: { anchor: 0 } });
+      await wait(200);
+      ok(lineText("My text").includes("[l layer1]") && lineText("My text").includes("layer 2 and"), "layers: setting off shows everything as typed");
+      plugin().settings.layers = true;
+    } finally {
+      plugin().settings.layers = true;
+      plugin().settings.layerNotes = savedNotes;
+      await plugin().saveSettings();
+      panelLeaf?.detach();
+      if (leaf.view.getMode?.() !== "source") await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
+    }
+  }
+
   // Settings: the index of features at the top.
   {
     app.setting.open();
@@ -1464,7 +1612,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 10, `settings index: at the top, 10 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 11, `settings index: at the top, 11 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -1477,7 +1625,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 7 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 8 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -1493,7 +1641,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 6 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 7 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

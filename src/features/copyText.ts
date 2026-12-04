@@ -6,12 +6,13 @@
 // - Clean text: see cleanText.ts.
 // Runs only on the commands.
 
-import { Component, MarkdownRenderer, Notice, arrayBufferToBase64, getLinkpath } from "obsidian";
+import { Component, MarkdownRenderer, Notice, arrayBufferToBase64, editorInfoField, getLinkpath } from "obsidian";
 import type { App, Editor, Plugin, TFile } from "obsidian";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { cleanText, closesFence, linkText, openingFence, withMarks, type CleanOptions } from "./cleanText";
 import { bodyStart } from "./pushText";
+import { layerFilter } from "./layers/index";
 import { inCodeOrFrontmatter, regionsOf } from "./regions";
 
 /** What rich text converts, and how. */
@@ -125,7 +126,10 @@ export function pickText(editor: Editor): Picked | null {
     .map((r) => ({ from: Math.max(r.from, start), to: r.to }))
     .filter((r) => r.to > r.from);
   const parts = ranges.map((r) => rangeText(state, r.from, r.to));
-  const md = parts.map((p) => p.md).join("\n");
+  // Hidden layers aren't copied, and neither are layer tags.
+  const path = state.field(editorInfoField, false)?.file?.path ?? "";
+  const joined = parts.map((p) => p.md).join("\n");
+  const md = layerFilter.apply ? layerFilter.apply(path, joined) : joined;
   if (md.trim() === "") return null;
   return { md, whole: selected.length === 0, inline: parts.length === 1 && parts[0].inline };
 }

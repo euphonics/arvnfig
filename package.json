@@ -10,7 +10,8 @@
     "release": "node scripts/release.mjs",
     "test:regions": "esbuild src/features/regions.ts --format=esm --outdir=.test-build --log-level=warning && node test/regions-fuzz.mjs",
     "test:find": "esbuild src/features/findText.ts --format=esm --outdir=.test-build --log-level=warning && node test/find-text.mjs",
-    "test:clean": "esbuild src/features/cleanText.ts --format=esm --outdir=.test-build --log-level=warning && node test/clean-text.mjs"
+    "test:clean": "esbuild src/features/cleanText.ts --format=esm --outdir=.test-build --log-level=warning && node test/clean-text.mjs",
+    "test:layers": "esbuild src/features/layers/parse.ts --bundle --format=esm --outfile=.test-build/layers.js --external:@codemirror/* --log-level=warning && node test/layers.mjs"
   },
   "devDependencies": {
     "@codemirror/language": "^6.10.0",

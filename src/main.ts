@@ -16,6 +16,7 @@ import { registerEvenPanes } from "./features/evenPanes";
 import { DEFAULT_RICH, registerCopyText, type RichOptions } from "./features/copyText";
 import { DEFAULT_CLEAN, type CleanOptions } from "./features/cleanText";
 import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOptions";
+import { registerLayers, type LayerData } from "./features/layers/index";
 import type { FindOptions } from "./features/findText";
 
 interface ArvnfigSettings {
@@ -28,6 +29,10 @@ interface ArvnfigSettings {
   updatePushedLinks: boolean;
   /** Typing # on an alias in the [[link suggestions links the note, without the alias. */
   aliasHash: boolean;
+  /** Layers: [l name]…[/l] text that can be shown or hidden. */
+  layers: boolean;
+  /** Each note's hidden layers, groups and rules. */
+  layerNotes: LayerData;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -46,6 +51,8 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   headingPathSuggest: true,
   updatePushedLinks: true,
   aliasHash: true,
+  layers: true,
+  layerNotes: {},
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -63,6 +70,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerRenameLinks(this, () => this.settings.renameLinks);
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerAliasHash(this, () => this.settings.aliasHash);
+    registerLayers(this, () => this.settings.layerNotes, () => void this.saveSettings(), () => this.settings.layers);
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -115,6 +123,7 @@ export default class ArvnfigPlugin extends Plugin {
       findOptions: { ...DEFAULT_FIND_OPTIONS, ...(data.findOptions ?? {}) },
       copyClean: { ...DEFAULT_CLEAN, ...(data.copyClean ?? {}) },
       copyRich: { ...DEFAULT_RICH, ...(data.copyRich ?? {}) },
+      layerNotes: data.layerNotes ?? {},
     };
   }
 
@@ -134,6 +143,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
   { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
   { name: "Find options", desc: "Match case, whole word, regex, find in selection and preserve case in Obsidian's find bar.", setting: "Find and replace" },
+  { name: "Layers", desc: "Wrap text in [l name]…[/l], then show or hide layers and groups of them from the Layers panel.", setting: "Layers", hotkeys: "layers" },
   { name: "Copy as rich text / clean text", desc: "Copy with real formatting for other apps, or as plain text without Markdown.", setting: "Copy as clean text", hotkeys: "Arvnfig: Copy as" },
 ];
 
@@ -253,6 +263,13 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Find in selection when several lines are selected")
       .setDesc("On: opening the find bar with more than one line selected searches only those lines, which are shaded, instead of putting them in the search box. Off: turn on Find in selection yourself (Alt+L).")
       .addToggle((t) => t.setValue(this.plugin.settings.findInSelectionAuto).onChange(async (v) => { this.plugin.settings.findInSelectionAuto = v; await save(); }));
+
+    new Setting(containerEl).setName("Layers").setHeading();
+
+    new Setting(containerEl)
+      .setName("Enable layers")
+      .setDesc("Text between [l name] and [/l] is on a layer. Show or hide layers in the Layers panel (ribbon icon, or the Open layers panel command). Hidden layers fold away in the editor (put the cursor on one to see it) and are left out of reading view and the copy commands. Off: tags show as typed and nothing is hidden.")
+      .addToggle((t) => t.setValue(this.plugin.settings.layers).onChange(async (v) => { this.plugin.settings.layers = v; await save(); }));
 
     this.copyTextSettings(containerEl, save);
     this.featureIndex(index);
