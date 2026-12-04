@@ -27,6 +27,11 @@ the wish list in `Arvnfig wishlist.md`.
      added to `SECTIONS` there and in `test/run.ps1`'s comment.
    - Check that an edit to a test went in before running it again: a failed
      edit means rerunning the old test.
+   - Other sessions (Brass) test in the same Dev vault, and their key-press
+     tests type into whichever editor has focus. `test/run.ps1` takes turns
+     through `Dev/.test-lock`: it waits while another session's lock is under
+     10 minutes old, writes its own, and removes it after. Probes run with
+     `obsidian eval` directly should do the same.
 3. **When confident** (tests pass in Dev), do both, without asking:
    `npm run install-notes` (copies the build into the Notes vault, where the
    author verifies it) and commit + push to GitHub.

@@ -7,6 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import { layersChanged, layersEditor } from "./editor";
 import { LAYERS_VIEW, LayersView, PANEL_CSS, layersInNote } from "./panel";
 import { applyLayers, parseText, type ParsedLayers } from "./parse";
+import { LayerSuggest } from "./suggest";
 import { LayerStore, type LayerData } from "./store";
 
 export type { LayerData } from "./store";
@@ -22,6 +23,7 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
   const isHidden = (path: string, name: string) => enabled() && store.isHidden(path, name);
 
   plugin.registerEditorExtension(layersEditor(isHidden, enabled));
+  plugin.registerEditorSuggest(new LayerSuggest(app, enabled));
   plugin.registerView(LAYERS_VIEW, (leaf) => new LayersView(leaf, store));
   const style = document.head.createEl("style", { attr: { id: "arvnfig-layers-css" } });
   style.textContent = PANEL_CSS;

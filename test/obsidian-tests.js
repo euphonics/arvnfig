@@ -1479,8 +1479,22 @@
       delete plugin().settings.layerNotes[path];
       cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body2 }, selection: { anchor: 0 } });
       app.workspace.setActiveLeaf(leaf, { focus: true });
-      await wait(400);
+      await wait(300);
+      // Focusing can put the cursor back where it was, which may be in a layer.
+      cm.dispatch({ selection: { anchor: 0 } });
+      await wait(200);
       ok(lineText("My text") === "My text.  My text that is part of layer 2 and and layer 1. My other text.", `layers: all shown, tags hidden: ${JSON.stringify(lineText("My text"))}`);
+      // The cursor in a layer shows both of its tags (and those of the layers around it).
+      const inner = cm.state.doc.toString().indexOf("layer 2 and") + 3;
+      cm.dispatch({ selection: { anchor: inner } });
+      await wait(200);
+      ok(lineText("My text") === "My text.  [l layer1]My text that is part of [l layer2]layer 2 and[/l] and layer 1. [/l]My other text.", `layers: cursor in a layer shows both its tags: ${JSON.stringify(lineText("My text"))}`);
+      const outerOnly = cm.state.doc.toString().indexOf("part of") + 2;
+      cm.dispatch({ selection: { anchor: outerOnly } });
+      await wait(200);
+      ok(lineText("My text") === "My text.  [l layer1]My text that is part of layer 2 and and layer 1. [/l]My other text.", `layers: only the layer the cursor is in: ${JSON.stringify(lineText("My text"))}`);
+      cm.dispatch({ selection: { anchor: 0 } });
+      await wait(200);
 
       app.commands.executeCommandById("arvnfig:open-layers-panel");
       await wait(800);
@@ -1600,6 +1614,50 @@
       ok(/and layer 1\./.test(reading()) && !/\[l /.test(reading()), `layers: reading view updates when a layer is shown: ${JSON.stringify(reading().slice(0, 160))}`);
       await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
       await wait(600);
+
+      // Typing [l lists the note's layers.
+      {
+        app.workspace.setActiveLeaf(leaf, { focus: true });
+        cm.focus();
+        const typeAtEnd = async (text) => {
+          for (const ch of text) {
+            const at = cm.state.selection.main.head;
+            cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+            await wait(50);
+          }
+          await wait(400);
+        };
+        const items = () => [...document.querySelectorAll(".suggestion-container .suggestion-item")].map((e) => e.textContent);
+        const press = async (key) => { cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true })); await wait(300); };
+        const end = () => cm.dispatch({ selection: { anchor: cm.state.doc.length } });
+        const lastLine = () => cm.state.doc.line(cm.state.doc.lines).text;
+
+        end();
+        cm.dispatch({ changes: { from: cm.state.doc.length, insert: "\nNew " }, selection: { anchor: cm.state.doc.length + 5 } });
+        await typeAtEnd("[l");
+        ok(JSON.stringify(items()) === JSON.stringify(["layer1", "layer2", "scene b"]), `layer suggestions: [l lists the note's layers: ${JSON.stringify(items())}`);
+        await typeAtEnd(" sc");
+        ok(JSON.stringify(items()) === JSON.stringify(["scene b", "scNew layer"]), `layer suggestions: typing filters them, and offers a new layer: ${JSON.stringify(items())}`);
+        await press("Enter");
+        ok(lastLine() === "New [l scene b]" && cm.state.selection.main.head === cm.state.doc.length, `layer suggestions: Enter inserts the tag: ${JSON.stringify(lastLine())}`);
+
+        // A bracket Obsidian already closed isn't doubled.
+        const at = cm.state.doc.length;
+        cm.dispatch({ changes: { from: at, insert: " [l]" }, selection: { anchor: at + 3 } });
+        await typeAtEnd(" lay");
+        await press("Enter");
+        ok(lastLine() === "New [l scene b] [l layer1]", `layer suggestions: uses a ] that's already there: ${JSON.stringify(lastLine())}`);
+
+        // A new name, and [[l isn't a layer.
+        await typeAtEnd(" [l Brand new");
+        ok(JSON.stringify(items()) === JSON.stringify(["Brand newNew layer"]), `layer suggestions: a new name: ${JSON.stringify(items())}`);
+        await press("Escape");
+        await typeAtEnd(" [[l");
+        ok(!items().includes("layer1"), "layer suggestions: not after [[");
+        await press("Escape");
+        cm.dispatch({ changes: { from: cm.state.doc.toString().lastIndexOf("\nNew "), to: cm.state.doc.length } });
+        await wait(200);
+      }
 
       // Setting off: tags show and nothing is hidden.
       plugin().settings.layers = false;

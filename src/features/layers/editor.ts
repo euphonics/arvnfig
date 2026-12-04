@@ -1,6 +1,7 @@
 // Layers in the editor: hidden layers fold away, and the tags of shown layers
-// are hidden in Live Preview. Putting the cursor on a hidden layer shows it
-// (faded), as Live Preview shows ## when the cursor is in a heading.
+// are hidden in Live Preview until the cursor is in the layer. Putting the
+// cursor on a hidden layer shows it (faded), as Live Preview shows ## when the
+// cursor is in a heading.
 // Costs nothing as you type in notes without layers.
 
 import { editorInfoField, editorLivePreviewField } from "obsidian";
@@ -39,10 +40,11 @@ export function layersEditor(isHidden: (path: string, name: string) => boolean, 
         continue;
       }
       if (hidden) out.push(revealed.range(s.from, s.to));
+      // With the cursor anywhere in a layer, both of its tags show, so you can
+      // see where it starts and ends. A hidden layer the cursor shows has them too.
+      const showTags = !live || hidden || touches(s.from, s.to);
       for (const [a, b] of [[s.from, s.openTo], [s.closeFrom, s.to]]) {
-        // A hidden layer the cursor shows keeps its tags in view, so it's clear what it is.
-        if (!live || hidden) out.push(sourceTag.range(a, b));
-        else if (!touches(a, b)) out.push(hiddenTag.range(a, b));
+        out.push((showTags ? sourceTag : hiddenTag).range(a, b));
       }
     }
     for (const t of parsed.stray) if (t.from >= skipUntil) out.push(strayTag.range(t.from, t.to));
