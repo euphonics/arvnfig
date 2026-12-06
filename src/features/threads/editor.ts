@@ -55,7 +55,8 @@ export function threadElement(mark: Pick<ThreadMark, "name" | "alias" | "hidden"
   }
   if (textShown && display === "right") spool();
   el.setAttribute("aria-label", `Thread: ${mark.name}`);
-  el.setAttribute("title", `${mark.name} (click: next in this note, Shift+click: previous, Alt+click: next in other notes, ${MOD}+click: Threads panel)`);
+  el.setAttribute("title", `${mark.name}
+Click: next · Shift: back · Alt: other notes · ${MOD}: panel`);
   return el;
 }
 
