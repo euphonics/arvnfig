@@ -1,0 +1,13 @@
+Arvnfig
+Copyright 2026 arvn
+
+The threads feature (src/features/threads/) is derived from Brass
+(https://github.com/euphonics/brass), which is derived from First Draft
+(https://github.com/grobmeier/firstdraft).
+
+First Draft
+Copyright 2026 Christian Grobmeier
+
+Those files are licensed under the Apache License, Version 2.0; see
+LICENSES/Apache-2.0.txt. Each one keeps its copyright notice and says what
+was changed.

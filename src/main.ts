@@ -17,6 +17,7 @@ import { DEFAULT_RICH, registerCopyText, type RichOptions } from "./features/cop
 import { DEFAULT_CLEAN, type CleanOptions } from "./features/cleanText";
 import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOptions";
 import { registerLayers, type LayerData } from "./features/layers/index";
+import { DEFAULT_THREADS, brassHasThreads, registerThreads, threadsTesting, type ThreadSettings } from "./features/threads/index";
 import type { FindOptions } from "./features/findText";
 
 interface ArvnfigSettings {
@@ -33,6 +34,8 @@ interface ArvnfigSettings {
   layers: boolean;
   /** Each note's hidden layers, groups and rules. */
   layerNotes: LayerData;
+  /** Threads: [&name] ties places together across notes. */
+  threads: ThreadSettings;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -53,6 +56,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   aliasHash: true,
   layers: true,
   layerNotes: {},
+  threads: DEFAULT_THREADS,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -62,6 +66,9 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
 
 export default class ArvnfigPlugin extends Plugin {
   settings!: ArvnfigSettings;
+  redrawThreads: () => void = () => {};
+  /** For the test suite. */
+  threadsApi: unknown = null;
 
   async onload() {
     await this.loadSettings();
@@ -71,6 +78,9 @@ export default class ArvnfigPlugin extends Plugin {
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerAliasHash(this, () => this.settings.aliasHash);
     registerLayers(this, () => this.settings.layerNotes, () => void this.saveSettings(), () => this.settings.layers);
+    const threads = registerThreads(this, () => this.settings.threads);
+    this.redrawThreads = threads.redraw;
+    this.threadsApi = { ...threads, testing: threadsTesting };
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -124,6 +134,7 @@ export default class ArvnfigPlugin extends Plugin {
       copyClean: { ...DEFAULT_CLEAN, ...(data.copyClean ?? {}) },
       copyRich: { ...DEFAULT_RICH, ...(data.copyRich ?? {}) },
       layerNotes: data.layerNotes ?? {},
+      threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
     };
   }
 
@@ -144,6 +155,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
   { name: "Find options", desc: "Match case, whole word, regex, find in selection and preserve case in Obsidian's find bar.", setting: "Find and replace" },
   { name: "Layers", desc: "Wrap text in [l name]…[/l], then show or hide layers and groups of them from the Layers panel.", setting: "Layers", hotkeys: "layers" },
+  { name: "Threads", desc: "Tag places with [&name] to tie them together across notes; click the 🧵 to go to the next place, or see them all in the Threads panel.", setting: "Enable threads", hotkeys: "thread" },
   { name: "Copy as rich text / clean text", desc: "Copy with real formatting for other apps, or as plain text without Markdown.", setting: "Copy as clean text", hotkeys: "Arvnfig: Copy as" },
 ];
 
@@ -271,8 +283,46 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setDesc("Text between [l name] and [/l] is on a layer. Show or hide layers in the Layers panel (ribbon icon, or the Open layers panel command). Hidden layers fold away in the editor (put the cursor on one to see it) and are left out of reading view and the copy commands. Off: tags show as typed and nothing is hidden.")
       .addToggle((t) => t.setValue(this.plugin.settings.layers).onChange(async (v) => { this.plugin.settings.layers = v; await save(); }));
 
+    this.threadSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
     this.featureIndex(index);
+  }
+
+  private threadSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const t = this.plugin.settings.threads;
+    const changed = async () => { await save(); this.plugin.redrawThreads(); };
+    new Setting(containerEl).setName("Threads").setHeading();
+    if (brassHasThreads(this.app)) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description",
+        text: "Brass is on and draws threads itself, so Arvnfig leaves them to it. To use Arvnfig's threads (they reach every note in the vault), turn off Use threads in Brass's settings.",
+      });
+    }
+    new Setting(containerEl)
+      .setName("Enable threads")
+      .setDesc("[&name] ties places together across notes: a theme, a question, a person, a running joke. Each shows as its name and a 🧵. Click: next place in this note (Shift: previous). Alt+click: next place in other notes. Ctrl/Cmd+click: the Threads panel. Typing [& lists the threads you've used. [&name|text] shows the text instead of the name; [&name|] shows the 🧵 alone. Off: [&name] is plain text.")
+      .addToggle((c) => c.setValue(t.enabled).onChange(async (v) => { t.enabled = v; await changed(); }));
+    new Setting(containerEl)
+      .setName("Thread text")
+      .setDesc("How a thread shows. With the 🧵 alone, the name shows while the cursor is in the thread.")
+      .addDropdown((d) => d
+        .addOptions({ right: "Text, then 🧵", left: "🧵, then text", text: "Text only", icon: "🧵 only" })
+        .setValue(t.display)
+        .onChange(async (v) => { t.display = v as ThreadSettings["display"]; await changed(); }));
+    new Setting(containerEl)
+      .setName("Threads reach")
+      .setDesc("Where Alt+click, the Threads panel and the [& list look. Whole vault: every note (the first time reads them all, then only changed notes). Nearby notes: the note, notes it links to or that link to it, and notes in its folder.")
+      .addDropdown((d) => d
+        .addOptions({ vault: "Whole vault", linked: "Nearby notes" })
+        .setValue(t.reach)
+        .onChange(async (v) => { t.reach = v as ThreadSettings["reach"]; await save(); }));
+    new Setting(containerEl)
+      .setName("Deleting a thread leaves")
+      .setDesc("What the Threads panel's delete button leaves in your notes. Its text: [&gun|the pistol] becomes the pistol, and [&gun] goes. Nothing: both go, words and all.")
+      .addDropdown((d) => d
+        .addOptions({ text: "Its text", nothing: "Nothing" })
+        .setValue(t.deleteLeaves)
+        .onChange(async (v) => { t.deleteLeaves = v as ThreadSettings["deleteLeaves"]; await save(); }));
   }
 
   /** What the plugin does, at the top, with a way to each feature's settings and hotkeys. */

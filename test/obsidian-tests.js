@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -1674,6 +1674,144 @@
     }
   }
 
+  // Threads: [&name] across notes.
+  if (want("threads")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const api = plugin().threadsApi;
+    const savedThreads = { ...plugin().settings.threads };
+    const path = leaf.view.file.path;
+    const otherPath = "Thread Test Other.md";
+    let other = null;
+    let panelLeaf = null;
+    const source = () => [...cm.contentDOM.querySelectorAll(".arvnfig-thread-source")].map((e) => e.textContent).join("");
+    const widgets = () => [...cm.contentDOM.querySelectorAll(".arvnfig-thread")];
+    const notices = () => [...document.querySelectorAll(".notice")].map((n) => n.textContent);
+    const click = (el, opts = {}) => el.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true, ...opts }));
+    const body3 = "Intro [&red herring]\n\nMiddle.\n\nEnd [&Red Herring|the clue]\n`[&code]` and [&solo]";
+    try {
+      api.testing.ignoreBrass = true;
+      Object.assign(plugin().settings.threads, { enabled: true, display: "right", reach: "linked", deleteLeaves: "text" });
+      other = app.vault.getAbstractFileByPath(otherPath) ?? await app.vault.create(otherPath, "Elsewhere [&red herring]");
+      // Linked to the test note, so it's within reach (Dev has other notes with threads).
+      await app.vault.modify(other, "Elsewhere [&red herring] [[Strict Heading Test]]");
+      for (let i = 0; i < 30 && !app.metadataCache.resolvedLinks[otherPath]?.[path]; i++) await wait(100);
+      // Open in a tab of its own, so Alt+click goes there and leaves the test note's tab alone.
+      const otherLeaf = app.workspace.getLeaf("tab");
+      await otherLeaf.openFile(other);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body3 }, selection: { anchor: 0 } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
+      plugin().redrawThreads();
+      await wait(300);
+      const shown = widgets().map((w) => w.textContent);
+      ok(JSON.stringify(shown) === JSON.stringify(["red herring🧵", "the clue🧵", "solo🧵"]), `threads: drawn as text and spool, not in code: ${JSON.stringify(shown)}`);
+
+      // The cursor in a thread shows its source.
+      cm.dispatch({ selection: { anchor: 8 } });
+      await wait(200);
+      ok(widgets().length === 2 && source() === "[&red herring]", `threads: the cursor in one shows its source: ${widgets().length} ${JSON.stringify(source())}`);
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
+      await wait(200);
+
+      // Click: next in this note; Shift+click: previous.
+      const second = doc().indexOf("[&Red Herring|the clue]");
+      click(widgets()[0]);
+      await wait(300);
+      ok(cm.state.selection.main.head === second + "[&Red Herring|the clue]".length, `threads: click goes to the next place: ${cm.state.selection.main.head}`);
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
+      await wait(200);
+      click(widgets()[1], { shiftKey: true });
+      await wait(300);
+      ok(cm.state.selection.main.head === "Intro [&red herring]".length, `threads: Shift+click goes to the previous one: ${cm.state.selection.main.head}`);
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
+      await wait(200);
+      click(widgets()[2]);
+      await wait(300);
+      ok(notices().some((n) => n.includes("solo: the only place in this note")), "threads: a thread used once says so");
+
+      // Alt+click: other notes.
+      click(widgets()[1], { altKey: true });
+      await wait(800);
+      ok(app.workspace.getActiveFile()?.path === otherPath, `threads: Alt+click goes to another note: ${app.workspace.getActiveFile()?.path}`);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
+
+      // The [& list: names used, most used first; the one being typed left out.
+      const names = await api.navigator.index.names(leaf.view.file, doc());
+      ok(JSON.stringify(names) === JSON.stringify([{ name: "red herring", count: 3 }, { name: "solo", count: 1 }]), `threads: names across the vault: ${JSON.stringify(names)}`);
+      cm.dispatch({ changes: { from: cm.state.doc.length, insert: "\n[&re" }, selection: { anchor: cm.state.doc.length + 5 } });
+      await wait(100);
+      const ed = leaf.view.editor;
+      const cur = ed.getCursor();
+      const trig = api.suggest.onTrigger(cur, ed);
+      const list = trig ? await api.suggest.getSuggestions({ ...trig, editor: ed, file: leaf.view.file }) : [];
+      ok(trig?.query === "re" && JSON.stringify(list.map((x) => x.name)) === JSON.stringify(["red herring"]), `threads: [& suggestions filter: ${JSON.stringify(list)}`);
+      api.suggest.context = { ...trig, editor: ed, file: leaf.view.file };
+      api.suggest.selectSuggestion(list[0]);
+      ok(doc().endsWith("\n[&red herring]"), `threads: picking a suggestion completes it: ${JSON.stringify(doc().slice(-20))}`);
+      cm.dispatch({ changes: { from: doc().lastIndexOf("\n[&red herring]"), to: cm.state.doc.length } });
+
+      // Close the other note, so deleting changes it on disk.
+      for (const l of app.workspace.getLeavesOfType("markdown")) if (l.view.file?.path === otherPath) l.detach();
+      await wait(300);
+
+      // The panel.
+      app.commands.executeCommandById("arvnfig:open-threads-panel");
+      await wait(800);
+      panelLeaf = app.workspace.getLeavesOfType("arvnfig-threads")[0];
+      const panel = panelLeaf?.view;
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      panel.select(null);
+      await wait(800);
+      const rows = [...panel.contentEl.querySelectorAll(".arvnfig-threads-thread > .arvnfig-threads-self")].map((r) => r.textContent);
+      ok(rows.length === 2 && rows[0].startsWith("🧵 red herring") && rows[0].endsWith("3") && rows[1].includes("Used once"), `threads panel: lists the threads: ${JSON.stringify(rows)}`);
+      const places = [...panel.contentEl.querySelectorAll(".arvnfig-threads-place")].map((p) => p.textContent);
+      ok(places.includes("Intro") && places.includes("End the clue") && places.includes("Elsewhere [[Strict Heading Test]]"), `threads panel: each place's line: ${JSON.stringify(places)}`);
+
+      // Delete: the alias text stays (setting), other notes change too.
+      await panel.deleteThread("red herring", "red herring", [path, otherPath]);
+      await wait(500);
+      ok(doc() === "Intro\n\nMiddle.\n\nEnd the clue\n`[&code]` and [&solo]", `threads: delete leaves the alias text: ${JSON.stringify(doc())}`);
+      const otherText = await app.vault.read(other);
+      ok(otherText === "Elsewhere [[Strict Heading Test]]", `threads: delete changes closed notes on disk: ${JSON.stringify(otherText)}`);
+
+      // Reading view draws threads too.
+      await leaf.setViewState({ type: "markdown", state: { file: path, mode: "preview" } });
+      await wait(800);
+      const preview = leaf.view.previewMode.containerEl;
+      ok(!!preview.querySelector(".arvnfig-thread, .brass-thread") && !preview.textContent.includes("[&solo]") && preview.textContent.includes("[&code]"), "threads: reading view draws them, not in code");
+      await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
+      await wait(500);
+
+      // Off: plain text. And with Brass drawing threads, Arvnfig leaves them to it.
+      plugin().settings.threads.enabled = false;
+      plugin().redrawThreads();
+      await wait(300);
+      ok(widgets().length === 0 && lineOf("`[&code]` and [&solo]") !== undefined, "threads: setting off draws nothing");
+      plugin().settings.threads.enabled = true;
+      api.testing.ignoreBrass = false;
+      plugin().redrawThreads();
+      await wait(300);
+      if (app.plugins.enabledPlugins.has("brass") && app.plugins.plugins.brass?.settings?.threadsEnabled !== false) {
+        ok(widgets().length === 0, "threads: left to Brass while Brass has threads on");
+      } else {
+        out.push("SKIP threads: Brass yield check: Brass's threads are off here");
+      }
+    } finally {
+      api.testing.ignoreBrass = false;
+      plugin().settings.threads = savedThreads;
+      await plugin().saveSettings();
+      plugin().redrawThreads();
+      panelLeaf?.detach();
+      for (const l of app.workspace.getLeavesOfType("markdown")) if (l.view.file?.path === otherPath) l.detach();
+      if (other) await app.vault.delete(other);
+      if (leaf.view.getMode?.() !== "source") await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
   // Settings: the index of features at the top.
   if (want("settings")) {
     app.setting.open();
@@ -1683,7 +1821,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 11, `settings index: at the top, 11 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 12, `settings index: at the top, 12 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -1696,7 +1834,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 8 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 9 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -1712,7 +1850,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 7 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 8 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;
@@ -1724,6 +1862,8 @@
 
   } catch (e) { out.push("ERROR " + e.message + " | doc=" + JSON.stringify(cm.state.doc.toString())); }
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, savedSettings);
+  // Sections that save settings saved the test values too: save the real ones.
+  await app.plugins.plugins.arvnfig.saveSettings();
   await closeModals();
   cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: original } });
   await wait(2500);
