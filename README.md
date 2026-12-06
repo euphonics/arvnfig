@@ -10,8 +10,10 @@ Personal Obsidian plugin (id `arvnfig`).
 - Find options: match case, whole word, regex, find in selection and preserve case buttons in Obsidian's own find and replace bar (editing views). Alt+C / W / R / L / P while the bar has focus (Cmd+Option on a Mac). Opening the bar with several lines selected finds in them.
 - Layers: text between `[l name]` and `[/l]` is on a layer (layers nest and repeat). The Layers panel (ribbon icon) shows and hides them, with groups made by dragging and if/then rules. Hidden layers fold away in the editor (the cursor shows them), and are left out of reading view and the copy commands.
 - Threads: `[&name]` ties places together across notes. Each shows as its name and a 🧵: click for the next place in the note (Shift: previous), Alt+click for other notes, Ctrl/Cmd+click for the Threads panel. Typing `[&` lists the threads used. Ported from Brass (Apache 2.0, see `NOTICE`); while Brass draws its own threads, Arvnfig leaves them to it.
+- Projects: register project folders. With the current note in one, the quick switcher opens with the project's path typed in and search with `path:"…"`, and each project can have a background image (per pane; across the window when every pane shows the same project).
 - Copy as rich text / clean text: two commands that copy the selection, or the whole note without its properties. Rich text pastes as real headings, bold, links, lists and tables. Clean text has no Markdown and keeps link aliases, not targets.
 - Next / previous mention of a link: two commands that step through every link to the note under the cursor (or to the current note), in this note and then in other notes. Works for notes that don't exist yet. Uses Obsidian's link index; no notes are read.
+- Rename heading box: lists the links to the heading, and typing `[[` in it suggests notes and aliases.
 - Heading-path link suggestions: after `[[#` or `[[Note#`, type words from parent headings then the heading, in order.
 
 ## Build

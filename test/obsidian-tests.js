@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "mentions", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "mentions", "projects", "rename", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -1880,6 +1880,126 @@
     }
   }
 
+  // Projects: the quick switcher and search start in the project; backgrounds.
+  if (want("projects")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const savedProjects = JSON.parse(JSON.stringify(plugin().settings.projects));
+    const made = [];
+    let popout = null;
+    let inside = null;
+    const closePrompt = async () => { document.querySelectorAll(".modal-container .prompt").forEach((p) => p.closest(".modal-container")?.querySelector(".modal-bg")?.click()); app.workspace.activeModal?.close?.(); document.querySelectorAll(".modal-container").forEach((m) => m.remove()); await wait(200); };
+    const prompt = () => document.querySelector(".prompt-input");
+    // A 1x1 PNG.
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)).buffer;
+    try {
+      if (!app.vault.getAbstractFileByPath("Proj Test")) { await app.vault.createFolder("Proj Test"); made.push("Proj Test"); }
+      const f1 = app.vault.getAbstractFileByPath("Proj Test/Inside.md") ?? await app.vault.create("Proj Test/Inside.md", "Inside the project.");
+      const bg = app.vault.getAbstractFileByPath("Proj Test/bg.png") ?? await app.vault.createBinary("Proj Test/bg.png", png);
+      made.unshift("Proj Test/Inside.md", "Proj Test/bg.png");
+      Object.assign(plugin().settings.projects, { list: [{ folder: "Proj Test", background: "Proj Test/bg.png" }], scopeSwitcher: true, scopeSearch: true, backgrounds: true, strength: 0.25 });
+
+      // Switcher from a note in the project.
+      inside = app.workspace.getLeaf("split");
+      await inside.openFile(f1);
+      app.workspace.setActiveLeaf(inside, { focus: true });
+      await wait(400);
+      app.commands.executeCommandById("switcher:open");
+      await wait(500);
+      const typed = prompt()?.value;
+      const shown = [...document.querySelectorAll(".prompt .suggestion-item")].map((e) => e.textContent).join(" | ");
+      ok(typed === "Proj Test/" && shown.includes("Inside"), `projects: the quick switcher starts in the project: ${JSON.stringify(typed)} → ${shown.slice(0, 120)}`);
+      await closePrompt();
+
+      // Not in a project: nothing typed.
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      app.commands.executeCommandById("switcher:open");
+      await wait(500);
+      ok(prompt()?.value === "", `projects: outside a project the switcher is empty: ${JSON.stringify(prompt()?.value)}`);
+      await closePrompt();
+
+      // Search.
+      app.workspace.setActiveLeaf(inside, { focus: true });
+      await wait(300);
+      app.commands.executeCommandById("global-search:open");
+      await wait(600);
+      const searchInput = app.workspace.getLeavesOfType("search")[0]?.view?.searchComponent?.inputEl;
+      ok(searchInput?.value.startsWith('path:"Proj Test" '), `projects: search starts in the project: ${JSON.stringify(searchInput?.value)}`);
+      app.workspace.getLeavesOfType("search")[0]?.view?.setQuery?.("");
+
+      // Backgrounds: the project's pane gets the image; the test note's pane doesn't.
+      plugin().repaintBackgrounds();
+      await wait(300);
+      ok(inside.containerEl.hasClass("arvnfig-project-bg") && inside.containerEl.style.getPropertyValue("--arvnfig-project-bg").includes("bg.png") && !leaf.containerEl.hasClass("arvnfig-project-bg"),
+        "projects: a pane on a project note shows its background, others don't");
+      // A window with only project notes: one image across it.
+      popout = app.workspace.openPopoutLeaf();
+      await popout.openFile(f1);
+      await wait(1200);
+      const root = popout.getContainer?.().containerEl;
+      ok(!!root?.classList.contains("arvnfig-project-bg-root") && !!root.ownerDocument.getElementById("arvnfig-project-bg-css"), "projects: a window with one project shows it across the window");
+      popout.detach();
+      popout = null;
+      await wait(500);
+      // Off: no backgrounds.
+      plugin().settings.projects.backgrounds = false;
+      plugin().repaintBackgrounds();
+      await wait(300);
+      ok(!inside.containerEl.hasClass("arvnfig-project-bg"), "projects: backgrounds off");
+    } finally {
+      await closePrompt();
+      popout?.detach();
+      inside?.detach();
+      plugin().settings.projects = savedProjects;
+      await plugin().saveSettings();
+      plugin().repaintBackgrounds();
+      for (const p of made) { const x = app.vault.getAbstractFileByPath(p); if (x) await app.vault.delete(x, true); }
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+    }
+  }
+
+  // Link suggestions in the Rename heading box.
+  if (want("rename")) {
+    const box = () => document.querySelector(".modal.mod-file-rename textarea.rename-textarea");
+    const items = () => [...document.querySelectorAll(".arvnfig-rename-suggest .suggestion-item")].map((e) => e.textContent);
+    const typeIn = async (text) => {
+      const b = box();
+      b.value += text;
+      b.setSelectionRange(b.value.length, b.value.length);
+      b.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(150);
+    };
+    const key = async (k) => { box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(150); };
+    const made = [];
+    try {
+      const target = app.vault.getAbstractFileByPath("Rename Suggest Target.md") ?? await app.vault.create("Rename Suggest Target.md", "---\naliases: [Zebra Alias]\n---\nx");
+      made.push(target);
+      await wait(600);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "---\nstrict-headings: true\n---\n## Old name\nbody" } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      cm.dispatch({ selection: { anchor: cm.state.doc.toString().indexOf("Old name") + 2 } });
+      app.commands.executeCommandById("editor:rename-heading");
+      await wait(600);
+      ok(!!box(), "rename suggest: the box opened");
+      await typeIn(" [[Rename Sugg");
+      ok(items().some((t) => t.startsWith("Rename Suggest Target")), `rename suggest: [[ lists notes: ${JSON.stringify(items().slice(0, 3))}`);
+      await key("Enter");
+      ok(box()?.value.endsWith("[[Rename Suggest Target]]") && items().length === 0, `rename suggest: Enter inserts the link, box stays open: ${JSON.stringify(box()?.value)}`);
+      await typeIn(" [[zebra");
+      ok(items().some((t) => t.startsWith("Zebra Alias")), `rename suggest: aliases too: ${JSON.stringify(items().slice(0, 3))}`);
+      await key("Tab");
+      ok(box()?.value.endsWith("[[Rename Suggest Target|Zebra Alias]]"), `rename suggest: an alias keeps its text: ${JSON.stringify(box()?.value)}`);
+      await typeIn(" [[Rename");
+      await key("Escape");
+      ok(items().length === 0 && !!box(), "rename suggest: Esc closes the list, not the box");
+    } finally {
+      await closeModals();
+      for (const f of made) await app.vault.delete(f);
+    }
+  }
+
   // Settings: the index of features at the top.
   if (want("settings")) {
     app.setting.open();
@@ -1889,7 +2009,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 13, `settings index: at the top, 13 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 14, `settings index: at the top, 14 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -1902,7 +2022,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 10 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 11 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];

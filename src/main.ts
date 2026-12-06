@@ -10,6 +10,9 @@ import { registerRenameLinks } from "./features/renameLinks";
 import { registerHeadingPathSuggest } from "./features/headingPathSuggest";
 import { registerAliasHash } from "./features/aliasHash";
 import { registerMentions } from "./features/mentions";
+import { registerRenameSuggest } from "./features/renameSuggest";
+import { DEFAULT_PROJECTS, cleanFolder, registerProjects, type ProjectSettings } from "./features/projects";
+import { registerProjectBackgrounds } from "./features/projectBackgrounds";
 import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
@@ -25,6 +28,8 @@ interface ArvnfigSettings {
   lockedHeadings: LockedHeadingsSettings;
   /** List the links to a heading in Obsidian's Rename heading box. */
   renameLinks: boolean;
+  /** [[ link suggestions in the Rename heading box. */
+  renameSuggest: boolean;
   /** Suggest headings by their parent headings after [[# or [[Note#. */
   headingPathSuggest: boolean;
   /** Update links to headings pushed from a strict-headings note to another note. */
@@ -39,6 +44,8 @@ interface ArvnfigSettings {
   layerNotes: LayerData;
   /** Threads: [&name] ties places together across notes. */
   threads: ThreadSettings;
+  /** Project folders: scoped switcher and search, backgrounds. */
+  projects: ProjectSettings;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -54,6 +61,7 @@ interface ArvnfigSettings {
 const DEFAULT_SETTINGS: ArvnfigSettings = {
   lockedHeadings: DEFAULT_LOCKED_HEADINGS,
   renameLinks: true,
+  renameSuggest: true,
   headingPathSuggest: true,
   updatePushedLinks: true,
   aliasHash: true,
@@ -61,6 +69,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   layers: true,
   layerNotes: {},
   threads: DEFAULT_THREADS,
+  projects: DEFAULT_PROJECTS,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -71,6 +80,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
 export default class ArvnfigPlugin extends Plugin {
   settings!: ArvnfigSettings;
   redrawThreads: () => void = () => {};
+  repaintBackgrounds: () => void = () => {};
   /** For the test suite. */
   threadsApi: unknown = null;
 
@@ -79,9 +89,12 @@ export default class ArvnfigPlugin extends Plugin {
     this.registerEditorExtension(lockedHeadingsExtension(this.app, () => this.settings.lockedHeadings));
     this.addSettingTab(new ArvnfigSettingTab(this.app, this));
     registerRenameLinks(this, () => this.settings.renameLinks);
+    registerRenameSuggest(this, () => this.settings.renameSuggest);
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerAliasHash(this, () => this.settings.aliasHash);
     registerMentions(this, () => this.settings.mentions);
+    registerProjects(this, () => this.settings.projects);
+    this.repaintBackgrounds = registerProjectBackgrounds(this, () => this.settings.projects);
     registerLayers(this, () => this.settings.layerNotes, () => void this.saveSettings(), () => this.settings.layers);
     const threads = registerThreads(this, () => this.settings.threads);
     this.redrawThreads = threads.redraw;
@@ -140,6 +153,7 @@ export default class ArvnfigPlugin extends Plugin {
       copyRich: { ...DEFAULT_RICH, ...(data.copyRich ?? {}) },
       layerNotes: data.layerNotes ?? {},
       threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
+      projects: { ...DEFAULT_PROJECTS, ...(data.projects ?? {}), list: (data.projects?.list ?? []).map((p: { folder?: string; background?: string }) => ({ folder: p.folder ?? "", background: p.background ?? "" })) },
     };
   }
 
@@ -151,10 +165,11 @@ export default class ArvnfigPlugin extends Plugin {
 /** Each feature in the index at the top of the settings. */
 const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string }[] = [
   { name: "Strict headings", desc: "Headings can't be typed over. Renaming one updates the links to it, and deleting one asks first.", setting: "Strict headings", hotkeys: "Arvnfig: Toggle strict" },
-  { name: "Links in the Rename heading box", desc: "The Rename heading box lists every link to the heading.", setting: "Rename heading" },
+  { name: "Links in the Rename heading box", desc: "The Rename heading box lists every link to the heading, and typing [[ in it suggests notes.", setting: "Rename heading" },
   { name: "Find headings by their parent headings", desc: "After [[#, type words from a heading's parent headings, then the heading.", setting: "Find headings by their parent headings" },
   { name: "Heading links without the alias", desc: "Typing # on an alias in the [[ suggestions links the note, so the heading shows.", setting: "Heading links don't keep an alias" },
   { name: "Next mention of a link", desc: "Step through every link to a note, in this note and then in other notes, from any link to it.", setting: "Next and previous mention of a link", hotkeys: "mention" },
+  { name: "Projects", desc: "Register project folders: the quick switcher and search start inside the current note's project, and each project can have a background image.", setting: "Projects" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -253,6 +268,11 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setDesc("Lists every link that points to the heading, with its note and line, below the text box. Rename heading updates them all. Click one to open it. Works in every note, with strict headings or not.")
       .addToggle((t) => t.setValue(this.plugin.settings.renameLinks).onChange(async (v) => { this.plugin.settings.renameLinks = v; await save(); }));
 
+    new Setting(containerEl)
+      .setName("Link suggestions in the Rename heading box")
+      .setDesc("Typing [[ in the box lists notes and their aliases, as in the editor. ↑↓ to choose, Enter or Tab to insert, Esc to close the list (the box stays open).")
+      .addToggle((t) => t.setValue(this.plugin.settings.renameSuggest).onChange(async (v) => { this.plugin.settings.renameSuggest = v; await save(); }));
+
     new Setting(containerEl).setName("Links").setHeading();
 
     new Setting(containerEl)
@@ -295,6 +315,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(this.plugin.settings.layers).onChange(async (v) => { this.plugin.settings.layers = v; await save(); }));
 
     this.threadSettings(containerEl, save);
+    this.projectSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
     this.featureIndex(index);
   }
@@ -334,6 +355,59 @@ class ArvnfigSettingTab extends PluginSettingTab {
         .addOptions({ text: "Its text", nothing: "Nothing" })
         .setValue(t.deleteLeaves)
         .onChange(async (v) => { t.deleteLeaves = v as ThreadSettings["deleteLeaves"]; await save(); }));
+  }
+
+  private projectSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const ps = this.plugin.settings.projects;
+    const changed = async () => { await save(); this.plugin.repaintBackgrounds(); };
+    new Setting(containerEl).setName("Projects").setHeading()
+      .setDesc("Folders you work in as projects. A note is in a project when it's in the folder or one of its subfolders.");
+    const listEl = containerEl.createDiv({ cls: "arvnfig-projects" });
+    const draw = () => {
+      listEl.empty();
+      if (ps.list.length === 0) listEl.createEl("p", { cls: "setting-item-description", text: "No projects yet." });
+      ps.list.forEach((project, i) => {
+        const folderMissing = () => !this.app.vault.getFolderByPath(cleanFolder(project.folder));
+        const imageMissing = () => project.background.trim() !== "" && !this.app.vault.getFileByPath(project.background.trim());
+        const row = new Setting(listEl).setName(`Project ${i + 1}`);
+        const warn = () => row.setDesc(folderMissing() ? "That folder isn't in the vault." : imageMissing() ? "That image isn't in the vault." : "");
+        row.addText((t) => t.setPlaceholder("Folder, e.g. Active/TIGHTER Notes").setValue(project.folder)
+          .onChange(async (v) => { project.folder = cleanFolder(v); warn(); await changed(); }));
+        row.addText((t) => t.setPlaceholder("Background image (optional)").setValue(project.background)
+          .onChange(async (v) => { project.background = v.trim(); warn(); await changed(); }));
+        row.addExtraButton((b) => b.setIcon("trash-2").setTooltip("Remove this project").onClick(async () => {
+          ps.list.splice(i, 1);
+          await changed();
+          draw();
+        }));
+        warn();
+      });
+      new Setting(listEl).addButton((b) => b.setButtonText("Add project").onClick(async () => {
+        // Start with the current note's folder, if it isn't a project yet.
+        const folder = this.app.workspace.getActiveFile()?.parent?.path ?? "";
+        ps.list.push({ folder: folder && folder !== "/" && !ps.list.some((p) => p.folder === folder) ? folder : "", background: "" });
+        await save();
+        draw();
+      }));
+    };
+    draw();
+    new Setting(containerEl)
+      .setName("Start the quick switcher in the project")
+      .setDesc("With the current note in a project, the quick switcher (and Quick Switcher++'s notes mode) opens with the project's path typed in, e.g. Active/TIGHTER Notes/, so it lists the project's notes first. Delete the path to look everywhere.")
+      .addToggle((t) => t.setValue(ps.scopeSwitcher).onChange(async (v) => { ps.scopeSwitcher = v; await save(); }));
+    new Setting(containerEl)
+      .setName("Start search in the project")
+      .setDesc("With the current note in a project, Search in all files opens with path:\"Active/TIGHTER Notes\" in front of the query. Delete it to search everywhere.")
+      .addToggle((t) => t.setValue(ps.scopeSearch).onChange(async (v) => { ps.scopeSearch = v; await save(); }));
+    new Setting(containerEl)
+      .setName("Project backgrounds")
+      .setDesc("A project's image shows behind its notes. Each pane shows the image of its note's project; when every pane in the window shows the same project, the image spans the window.")
+      .addToggle((t) => t.setValue(ps.backgrounds).onChange(async (v) => { ps.backgrounds = v; await changed(); }));
+    new Setting(containerEl)
+      .setName("Background strength")
+      .setDesc("How strongly the image shows behind the text.")
+      .addSlider((sl) => sl.setLimits(5, 100, 5).setValue(Math.round(ps.strength * 100)).setDynamicTooltip()
+        .onChange(async (v) => { ps.strength = v / 100; await changed(); }));
   }
 
   /** What the plugin does, at the top, with a way to each feature's settings and hotkeys. */

@@ -15,7 +15,7 @@ the wish list in `Arvnfig wishlist.md`.
    - **While working on a feature, run only its section:**
      `& test/run.ps1 -Only layers` (several: `-Only find,copy`). Sections:
      `strict`, `tabs`, `sync`, `push`, `panes`, `find`, `copy`, `alias`,
-     `layers`, `threads`, `mentions`, `settings`. One section takes about 15–50 seconds; all of them
+     `layers`, `threads`, `mentions`, `projects`, `rename`, `settings`. One section takes about 15–50 seconds; all of them
      about 3 minutes.
    - **Run every section once** (`& test/run.ps1`) before step 3, and only
      then.
