@@ -15,12 +15,12 @@ the wish list in `Arvnfig wishlist.md`.
    - **While working on a feature, run only its section:**
      `& test/run.ps1 -Only layers` (several: `-Only find,copy`). Sections:
      `strict`, `tabs`, `sync`, `push`, `panes`, `find`, `copy`, `alias`,
-     `layers`, `threads`, `settings`. One section takes about 15–50 seconds; all of them
+     `layers`, `threads`, `mentions`, `settings`. One section takes about 15–50 seconds; all of them
      about 3 minutes.
    - **Run every section once** (`& test/run.ps1`) before step 3, and only
      then.
    - The tests outside Obsidian (`npm run test:clean`, `test:find`,
-     `test:layers`, `test:threads`, `test:regions`) take seconds: run the one for the code
+     `test:layers`, `test:threads`, `test:mentions`, `test:regions`) take seconds: run the one for the code
      you changed.
    - A new feature gets its own section: a block wrapped in
      `if (want("name")) { … }` in `test/obsidian-tests.js`, with its name

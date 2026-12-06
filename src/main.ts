@@ -9,6 +9,7 @@ import {
 import { registerRenameLinks } from "./features/renameLinks";
 import { registerHeadingPathSuggest } from "./features/headingPathSuggest";
 import { registerAliasHash } from "./features/aliasHash";
+import { registerMentions } from "./features/mentions";
 import { registerCloseTabs } from "./features/closeTabs";
 import { registerSyncPanes } from "./features/syncPanes";
 import { registerPushText } from "./features/pushText";
@@ -30,6 +31,8 @@ interface ArvnfigSettings {
   updatePushedLinks: boolean;
   /** Typing # on an alias in the [[link suggestions links the note, without the alias. */
   aliasHash: boolean;
+  /** Next / previous mention of a link: step through the links to one note. */
+  mentions: boolean;
   /** Layers: [l name]…[/l] text that can be shown or hidden. */
   layers: boolean;
   /** Each note's hidden layers, groups and rules. */
@@ -54,6 +57,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   headingPathSuggest: true,
   updatePushedLinks: true,
   aliasHash: true,
+  mentions: true,
   layers: true,
   layerNotes: {},
   threads: DEFAULT_THREADS,
@@ -77,6 +81,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerRenameLinks(this, () => this.settings.renameLinks);
     registerHeadingPathSuggest(this, () => this.settings.headingPathSuggest);
     registerAliasHash(this, () => this.settings.aliasHash);
+    registerMentions(this, () => this.settings.mentions);
     registerLayers(this, () => this.settings.layerNotes, () => void this.saveSettings(), () => this.settings.layers);
     const threads = registerThreads(this, () => this.settings.threads);
     this.redrawThreads = threads.redraw;
@@ -149,6 +154,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Links in the Rename heading box", desc: "The Rename heading box lists every link to the heading.", setting: "Rename heading" },
   { name: "Find headings by their parent headings", desc: "After [[#, type words from a heading's parent headings, then the heading.", setting: "Find headings by their parent headings" },
   { name: "Heading links without the alias", desc: "Typing # on an alias in the [[ suggestions links the note, so the heading shows.", setting: "Heading links don't keep an alias" },
+  { name: "Next mention of a link", desc: "Step through every link to a note, in this note and then in other notes, from any link to it.", setting: "Next and previous mention of a link", hotkeys: "mention" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -258,6 +264,11 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Heading links don't keep an alias")
       .setDesc("In Obsidian's [[ link suggestions, typing # takes the highlighted suggestion and starts a heading link. If it's an alias, Obsidian keeps the alias, so [[Jen gives [[Jen (character)#|Jen]] and the heading never shows. On: # links the note itself, [[Jen (character)#]]. Enter and Tab still keep the alias.")
       .addToggle((t) => t.setValue(this.plugin.settings.aliasHash).onChange(async (v) => { this.plugin.settings.aliasHash = v; await save(); }));
+
+    new Setting(containerEl)
+      .setName("Next and previous mention of a link")
+      .setDesc("With the cursor on a wikilink, the commands Next mention of this link and Previous mention of this link go to the next or previous link to the same note: in this note first, then in other notes (by path). With the cursor on no link, they step through the links to the current note. Works for notes that don't exist yet. No hotkeys are set: assign them in Settings → Hotkeys.")
+      .addToggle((t) => t.setValue(this.plugin.settings.mentions).onChange(async (v) => { this.plugin.settings.mentions = v; await save(); }));
 
     new Setting(containerEl)
       .setName("Update links when you push a heading to another note")

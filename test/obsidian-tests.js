@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "mentions", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -1812,6 +1812,74 @@
     }
   }
 
+  // Next / previous mention of a link.
+  if (want("mentions")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const path = leaf.view.file.path;
+    const made = [];
+    const make = async (p, text) => {
+      const old = app.vault.getAbstractFileByPath(p);
+      const file = old ?? await app.vault.create(p, text);
+      if (old) await app.vault.modify(old, text);
+      made.push(file);
+      return file;
+    };
+    const notices = () => [...document.querySelectorAll(".notice")].map((n) => n.textContent);
+    const run = async (id) => { const r = app.commands.executeCommandById(`arvnfig:${id}`); await wait(500); return r; };
+    const active = () => app.workspace.activeLeaf?.view;
+    const here = () => ({ path: active()?.file?.path, at: active()?.editor.cm.state.selection.main.head });
+    const body4 = "x [[Mention Target]] y\n\n[[Mention Target|alias]] z\n[[Ghost Note]]";
+    try {
+      await make("Mention Target.md", "The target.");
+      const noteB = await make("Mention Test B.md", "see [[Mention Target#Part]] and [[ghost note]]");
+      // Open in a tab of its own, so going there leaves the test note's tab alone.
+      await app.workspace.getLeaf("tab").openFile(noteB);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body4 } });
+      for (let i = 0; i < 40 && !app.metadataCache.resolvedLinks["Mention Test B.md"]?.["Mention Target.md"]; i++) await wait(100);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      const second = body4.indexOf("[[Mention Target|alias]]");
+      cm.dispatch({ selection: { anchor: 5 } });
+      await run("next-mention");
+      ok(here().path === path && here().at === second + 2, `mentions: next goes to the next link in this note: ${JSON.stringify(here())}`);
+      ok(notices().some((n) => n.includes("Mention Target: 2 of 3, in this note")), `mentions: says where you are: ${notices().slice(-1)}`);
+      await run("next-mention");
+      ok(here().path === "Mention Test B.md" && here().at === 6, `mentions: then the next note: ${JSON.stringify(here())}`);
+      await run("next-mention");
+      ok(here().path === path && here().at === 4, `mentions: wraps to the first: ${JSON.stringify(here())}`);
+      await run("previous-mention");
+      ok(here().path === "Mention Test B.md", `mentions: previous wraps back: ${JSON.stringify(here())}`);
+
+      // Notes that don't exist yet, matched without case.
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      cm.dispatch({ selection: { anchor: body4.indexOf("[[Ghost") + 3 } });
+      await run("next-mention");
+      ok(here().path === "Mention Test B.md" && here().at === "see [[Mention Target#Part]] and ".length + 2, `mentions: links to a note that doesn't exist: ${JSON.stringify(here())}`);
+
+      // On no link: the links to this note.
+      const targetLeaf = app.workspace.getLeaf("tab");
+      await targetLeaf.openFile(app.vault.getAbstractFileByPath("Mention Target.md"));
+      app.workspace.setActiveLeaf(targetLeaf, { focus: true });
+      await wait(400);
+      await run("next-mention");
+      ok(here().path === "Mention Test B.md", `mentions: on no link, steps through links to this note: ${JSON.stringify(here())}`);
+
+      // Setting off: the commands aren't there.
+      plugin().settings.mentions = false;
+      ok(app.commands.findCommand("arvnfig:next-mention").checkCallback(true) === false, "mentions: setting off hides the commands");
+      plugin().settings.mentions = true;
+    } finally {
+      plugin().settings.mentions = true;
+      for (const file of made) {
+        for (const l of app.workspace.getLeavesOfType("markdown")) if (l.view.file?.path === file.path) l.detach();
+      }
+      for (const file of made) await app.vault.delete(file);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+    }
+  }
+
   // Settings: the index of features at the top.
   if (want("settings")) {
     app.setting.open();
@@ -1821,7 +1889,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 12, `settings index: at the top, 12 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 13, `settings index: at the top, 13 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -1834,7 +1902,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 9 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 10 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -1850,7 +1918,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 8 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 9 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

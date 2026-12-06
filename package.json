@@ -12,7 +12,8 @@
     "test:find": "esbuild src/features/findText.ts --format=esm --outdir=.test-build --log-level=warning && node test/find-text.mjs",
     "test:clean": "esbuild src/features/cleanText.ts --format=esm --outdir=.test-build --log-level=warning && node test/clean-text.mjs",
     "test:layers": "esbuild src/features/layers/parse.ts --bundle --format=esm --outfile=.test-build/layers.js --external:@codemirror/* --log-level=warning && node test/layers.mjs",
-    "test:threads": "esbuild src/features/threads/parse.ts --format=esm --outfile=.test-build/threads.js --log-level=warning && node test/threads.mjs"
+    "test:threads": "esbuild src/features/threads/parse.ts --format=esm --outfile=.test-build/threads.js --log-level=warning && node test/threads.mjs",
+    "test:mentions": "esbuild src/features/mentionsText.ts --bundle --format=esm --outfile=.test-build/mentions.js --log-level=warning && node test/mentions.mjs"
   },
   "devDependencies": {
     "@codemirror/language": "^6.10.0",
