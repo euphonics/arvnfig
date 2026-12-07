@@ -58,5 +58,12 @@ for (let n = 0; n < 30000; n++) {
   passed++;
 }
 
+// The = tags, and both kinds together
+eq("= tags", applyLayers("a[= one]b[/=]c", hide("one")), "ac");
+eq("= and l mixed", applyLayers("[= a]1[l b]2[/l]3[/=]4", hide("b")), "134");
+eq("= names", layerNames(parseText("[= first]x[/=] [l second]y[/l]")), ["first", "second"]);
+eq("[== is not a tag", parseText("[==mark==] and [=x]").tokens.length, 0);
+eq("= name position", (() => { const t = parseText("ab[= name]").tokens[0]; return "ab[= name]".slice(t.from + 3, t.to - 1); })(), "name");
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

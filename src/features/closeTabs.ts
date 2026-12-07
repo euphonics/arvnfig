@@ -6,11 +6,17 @@ import type { Plugin, WorkspaceLeaf } from "obsidian";
 type Side = "right" | "left";
 
 /**
- * The active tab in the main area. If a sidebar has focus, the main-area tab
- * that was active last, so the command never closes sidebar tabs.
+ * The active tab, in the main window or a pop-out window. If a sidebar has
+ * focus, the main-area tab that was active last, so the command never closes
+ * sidebar tabs.
  */
 function activeMainLeaf(plugin: Plugin): WorkspaceLeaf | null {
   const ws = plugin.app.workspace;
+  const active = (ws as unknown as { activeLeaf: WorkspaceLeaf | null }).activeLeaf;
+  if (active) {
+    const root = active.getRoot();
+    if (root !== ws.leftSplit && root !== ws.rightSplit) return active;
+  }
   return ws.getMostRecentLeaf(ws.rootSplit);
 }
 

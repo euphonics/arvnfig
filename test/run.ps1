@@ -5,7 +5,7 @@
 #   & test/run.ps1 -Only layers      # one section while working on it
 #   & test/run.ps1 -Only find,copy   # several
 #
-# Sections: strict, tabs, sync, push, panes, find, copy, alias, layers, threads, mentions, projects, rename, settings
+# Sections: strict, tabs, sync, push, panes, find, copy, alias, layers, threads, mentions, projects, rename, join, aliases, settings
 param([string[]]$Only = @())
 
 # -Only find,copy arrives as a list; the suite takes one comma-separated string.

@@ -39,10 +39,15 @@ import { findNoteThreads, findThreads, orderedPlaces, stepPlace, type ThreadMark
 import { threadElement, type ThreadDisplay } from "./editor";
 
 /** How far Alt+click, the panel and the [& list reach. */
-export type ThreadReach = "vault" | "linked";
+export type ThreadReach = "vault" | "project" | "linked";
 
-/** The notes a thread can reach from `file`. */
-export function threadScope(app: App, file: TFile, reach: ThreadReach): TFile[] {
+/**
+ * The notes a thread can reach from `file`. Project: the note's project
+ * folder (Arvnfig's projects, and Brass's, Longform's and Projects' when that
+ * setting is on), plus linked notes; a note outside any project reaches as
+ * Nearby notes does.
+ */
+export function threadScope(app: App, file: TFile, reach: ThreadReach, projectFolder: (path: string) => string | null = () => null): TFile[] {
   if (reach === "vault") return app.vault.getMarkdownFiles();
   const files = new Map<string, TFile>([[file.path, file]]);
   const byPath = (path: string) => {
@@ -60,8 +65,9 @@ export function threadScope(app: App, file: TFile, reach: ThreadReach): TFile[] 
       if (f) files.set(f.path, f);
     }
   }
-  // The note's folder and its subfolders; never the whole vault for a note at its top.
-  const folder = file.parent;
+  // The project folder, or the note's folder, and its subfolders; never the whole vault for a note at its top.
+  const home = reach === "project" ? projectFolder(file.path) : null;
+  const folder = home ? app.vault.getFolderByPath(home) : file.parent;
   if (folder && !folder.isRoot()) {
     const prefix = folder.path + "/";
     for (const f of app.vault.getMarkdownFiles()) if (f.path.startsWith(prefix)) files.set(f.path, f);
@@ -81,7 +87,7 @@ export function onlyPlaceNotice(name: string, across: boolean): string {
 export class ThreadIndex {
   private cache = new Map<string, { mtime: number; marks: ThreadMark[]; text: string }>();
 
-  constructor(private readonly app: App, private readonly reach: () => ThreadReach) {}
+  constructor(private readonly app: App, private readonly reach: () => ThreadReach, private readonly projectFolder: (path: string) => string | null = () => null) {}
 
   private async read(file: TFile): Promise<{ marks: ThreadMark[]; text: string }> {
     const cached = this.cache.get(file.path);
@@ -100,7 +106,7 @@ export class ThreadIndex {
 
   /** The places in each note `file` can reach, using `liveText` (its unsaved text) for `file` itself. */
   async places(file: TFile, liveText: string): Promise<{ places: Map<string, ThreadMark[]>; firstPaths: string[]; texts: Map<string, string> }> {
-    const files = threadScope(this.app, file, this.reach());
+    const files = threadScope(this.app, file, this.reach(), this.projectFolder);
     const places = new Map<string, ThreadMark[]>();
     const texts = new Map<string, string>();
     await Promise.all(files.map(async (other) => {
@@ -135,8 +141,8 @@ export class ThreadIndex {
 export class ThreadNavigator {
   readonly index: ThreadIndex;
 
-  constructor(readonly app: App, reach: () => ThreadReach) {
-    this.index = new ThreadIndex(app, reach);
+  constructor(readonly app: App, reach: () => ThreadReach, projectFolder?: (path: string) => string | null) {
+    this.index = new ThreadIndex(app, reach, projectFolder);
   }
 
   /** Go from the place `mark` (in `view`'s note) to the next one in its thread. */
@@ -214,6 +220,18 @@ export class ThreadNavigator {
     const marks = findThreads(line.text).map((m) => ({ ...m, from: m.from + line.from, to: m.to + line.from }));
     if (marks.length === 0) return null;
     return marks.reduce((best, m) => (Math.abs(m.from - head) < Math.abs(best.from - head) ? m : best));
+  }
+
+  /** The thread the cursor is in or right next to (no selection), as offsets in the note. */
+  markAtCursor(view: EditorView): ThreadMark | null {
+    const { selection, doc } = view.state;
+    if (selection.ranges.length > 1 || !selection.main.empty) return null;
+    const head = selection.main.head;
+    const line = doc.lineAt(head);
+    for (const m of findThreads(line.text)) {
+      if (head >= line.from + m.from && head <= line.from + m.to) return { ...m, from: line.from + m.from, to: line.from + m.to };
+    }
+    return null;
   }
 
   /** The command: go along the thread nearest the cursor on its line. */

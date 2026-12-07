@@ -27,7 +27,7 @@ import { Prec, RangeSetBuilder, type EditorState, type Extension } from "@codemi
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import { Decoration, ViewPlugin, WidgetType, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
-import { findThreads, type ThreadMark } from "./parse";
+import { emphasisRuns, findThreads, type ThreadMark } from "./parse";
 
 /** How a thread shows: its text after or before the spool, the text alone, or the spool alone. */
 export type ThreadDisplay = "right" | "left" | "text" | "icon";
@@ -35,6 +35,8 @@ export type ThreadDisplay = "right" | "left" | "text" | "icon";
 export interface ThreadOptions {
   enabled: boolean;
   display: ThreadDisplay;
+  /** Another plugin (Brass) hides this note's threads: draw none. */
+  hiddenIn?: (state: EditorState) => boolean;
 }
 
 /** What a click on a thread asks for. */
@@ -51,7 +53,13 @@ export function threadElement(mark: Pick<ThreadMark, "name" | "alias" | "hidden"
   const spool = () => el.createSpan({ cls: "arvnfig-thread-spool", text: "🧵" });
   if (spoolShown && (!textShown || display === "left")) spool();
   if (textShown) {
-    el.createSpan({ cls: mark.alias !== undefined ? "arvnfig-thread-alias" : "arvnfig-thread-name", text: mark.alias ?? mark.name });
+    const text = el.createSpan({ cls: mark.alias !== undefined ? "arvnfig-thread-alias" : "arvnfig-thread-name" });
+    // *italic* and **bold** in the thread's text show as styles, marks hidden.
+    for (const run of emphasisRuns(mark.alias ?? mark.name)) {
+      const span = text.createSpan({ text: run.text });
+      span.toggleClass("arvnfig-thread-italic", run.italic);
+      span.toggleClass("arvnfig-thread-bold", run.bold);
+    }
   }
   if (textShown && display === "right") spool();
   el.setAttribute("aria-label", `Thread: ${mark.name}`);
@@ -126,8 +134,8 @@ export function threadsEditor(open: OpenThread, options: () => ThreadOptions): E
   const threadLine = Decoration.line({ class: "arvnfig-thread-line" });
   const build = (view: EditorView): DecorationSet => {
     const builder = new RangeSetBuilder<Decoration>();
-    const { enabled, display } = options();
-    if (!enabled) return builder.finish();
+    const { enabled, display, hiddenIn } = options();
+    if (!enabled || hiddenIn?.(view.state)) return builder.finish();
     const ranges = view.state.selection.ranges;
     let last = -1;
     for (const mark of visibleThreads(view)) {
@@ -143,9 +151,9 @@ export function threadsEditor(open: OpenThread, options: () => ThreadOptions): E
     }
     return builder.finish();
   };
-  const optionsKey = () => {
-    const { enabled, display } = options();
-    return `${enabled}:${display}`;
+  const optionsKey = (state: EditorState) => {
+    const { enabled, display, hiddenIn } = options();
+    return `${enabled}:${display}:${hiddenIn?.(state) ?? false}`;
   };
   // Highest precedence: "[&name]" can read as a link, so the thread's mark
   // wraps Obsidian's own and its color wins.
@@ -153,12 +161,12 @@ export function threadsEditor(open: OpenThread, options: () => ThreadOptions): E
     decorations: DecorationSet;
     private shown: string;
     constructor(view: EditorView) {
-      this.shown = optionsKey();
+      this.shown = optionsKey(view.state);
       this.decorations = build(view);
     }
     update(update: ViewUpdate): void {
       // Moving the cursor only matters when a thread is on screen.
-      const shown = optionsKey();
+      const shown = optionsKey(update.state);
       if (update.docChanged || update.viewportChanged || shown !== this.shown || (update.selectionSet && this.decorations.size > 0)
         || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.shown = shown;

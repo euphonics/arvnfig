@@ -1,5 +1,5 @@
 // Tests for src/features/threads/parse.ts. Run with: npm run test:threads
-import { findThreads, findNoteThreads, threadKey, stripThreads, orderedPlaces, stepPlace, removeThread, codeRanges } from "../.test-build/threads.js";
+import { findThreads, findNoteThreads, threadKey, stripThreads, orderedPlaces, stepPlace, removeThread, codeRanges, emphasisRuns } from "../.test-build/threads.js";
 
 let failed = 0;
 let passed = 0;
@@ -57,6 +57,15 @@ eq("code untouched", removeThread("`[&x]` [&x]", "x", false), "`[&x]`");
 eq("indent kept", removeThread("  - [&x] item", "x", false), "  - item");
 eq("no change returns the same", removeThread("plain", "x", false), "plain");
 eq("several lines", removeThread("one [&x]\ntwo\nthree [&x]", "x", false), "one\ntwo\nthree");
+
+// Emphasis in a thread's text.
+const runs = (t) => emphasisRuns(t).map((r) => `${r.bold ? "B" : ""}${r.italic ? "I" : ""}:${r.text}`).join("|");
+eq("emphasis: plain", runs("the pistol"), ":the pistol");
+eq("emphasis: italic", runs("the *old* pistol"), ":the |I:old|: pistol");
+eq("emphasis: underscore italic", runs("_old_ gun"), "I:old|: gun");
+eq("emphasis: bold", runs("**big** gun"), "B:big|: gun");
+eq("emphasis: both", runs("***big***"), "BI:big");
+eq("emphasis: unpaired mark stays", runs("2 * 3"), ":2 * 3");
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

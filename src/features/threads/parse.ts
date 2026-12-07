@@ -230,3 +230,32 @@ export function removeThread(source: string, key: string, keepText: boolean): st
   }
   return out.join("\n");
 }
+
+/** A piece of a thread's text with its Markdown emphasis. */
+export interface EmphasisRun { text: string; italic: boolean; bold: boolean }
+
+/**
+ * A thread's text in pieces, with Markdown emphasis (*italic*, _italic_,
+ * **bold**, __bold__, ***both***) as flags and the marks taken out. A mark
+ * without a partner stays as text.
+ */
+export function emphasisRuns(text: string): EmphasisRun[] {
+  const out: EmphasisRun[] = [];
+  const push = (t: string, italic: boolean, bold: boolean) => {
+    if (!t) return;
+    const last = out[out.length - 1];
+    if (last && last.italic === italic && last.bold === bold) last.text += t;
+    else out.push({ text: t, italic, bold });
+  };
+  const re = /(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1|(\*\*|__)(?=\S)(.+?)(?<=\S)\3|(\*|_)(?=\S)(.+?)(?<=\S)\5/gu;
+  let at = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    push(text.slice(at, m.index), false, false);
+    if (m[2] !== undefined) push(m[2], true, true);
+    else if (m[4] !== undefined) push(m[4], false, true);
+    else push(m[6] ?? "", true, false);
+    at = m.index + m[0].length;
+  }
+  push(text.slice(at), false, false);
+  return out;
+}

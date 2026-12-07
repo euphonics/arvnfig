@@ -29,12 +29,13 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", "mentions", "projects", "rename", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "aliases", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
   if (unknown.length) { await app.vault.modify(f, original); return `ERROR unknown section: ${unknown.join(", ")}. Sections: ${SECTIONS.join(", ")}`; }
-  const want = (name) => only.length === 0 || only.includes(name);
+  // A section left out of SECTIONS (paused, like mentions) never runs.
+  const want = (name) => SECTIONS.includes(name) && (only.length === 0 || only.includes(name));
   out.push(`Sections: ${only.length ? only.join(", ") : "all"}`);
   const savedSettings = { ...app.plugins.plugins.arvnfig.settings.lockedHeadings };
   Object.assign(app.plugins.plugins.arvnfig.settings.lockedHeadings, { vaultWide: false, linkedOnly: false, deleteLinkedOnly: false, openRenameOnEdit: true });
@@ -436,6 +437,23 @@
       ok(alive(b[0]) && alive(b[1]), "close left: other tab group untouched");
       // Nothing left to close on the left: the command is unavailable.
       ok(!app.commands.findCommand("arvnfig:close-tabs-to-the-left").checkCallback(true), "close left: unavailable when nothing to close");
+
+      // A pop-out window: only its tabs close, not the main window's.
+      const pop = ws.openPopoutLeaf();
+      await pop.setViewState({ type: "empty" });
+      const popGroup = pop.parent;
+      const popTabs = [pop, ws.createLeafInParent(popGroup, 1), ws.createLeafInParent(popGroup, 2)];
+      for (const l of popTabs.slice(1)) await l.setViewState({ type: "empty" });
+      await wait(400);
+      ws.setActiveLeaf(popTabs[0], { focus: true });
+      await wait(200);
+      const mainBefore = [a[2], a[4], b[0], b[1]].filter(alive).length;
+      app.commands.executeCommandById("arvnfig:close-tabs-to-the-right");
+      await wait(300);
+      ok(alive(popTabs[0]) && !alive(popTabs[1]) && !alive(popTabs[2]), "close right: works in a pop-out window");
+      ok([a[2], a[4], b[0], b[1]].filter(alive).length === mainBefore, "close right: a pop-out window leaves the main window's tabs alone");
+      if (alive(popTabs[0])) popTabs[0].detach();
+      await wait(300);
     } finally {
       a[4].setPinned(false);
       for (const l of [...a, ...b]) if (alive(l)) l.detach();
@@ -1470,6 +1488,9 @@
   if (want("layers")) {
     const plugin = () => app.plugins.plugins.arvnfig;
     const savedNotes = JSON.parse(JSON.stringify(plugin().settings.layerNotes ?? {}));
+    const savedLook = { ...plugin().settings.layerOptions };
+    // The older tests check text without the marker, and type tags without the closing tag added.
+    Object.assign(plugin().settings.layerOptions, { marker: false, autoClose: false, colors: true });
     const path = leaf.view.file.path;
     const body2 = "Intro.\n\nMy text.  [l layer1]My text that is part of [l layer2]layer 2 and[/l] and layer 1. [/l]My other text.\n\n[l scene b]\nA whole line.\n[/l]\nAfter.";
     const lineText = (start) => [...cm.contentDOM.querySelectorAll(".cm-line")].map((e) => e.textContent).find((t) => t.startsWith(start)) ?? "(none)";
@@ -1506,7 +1527,7 @@
       // Focusing the note can put the cursor back where it was; on a layer, that shows it.
       cm.dispatch({ selection: { anchor: 0 } });
       await wait(200);
-      const box = (name) => panel.contentEl.querySelector(`.arvnfig-layers-row[data-layer="${name}"] input`);
+      const box = (name) => panel.contentEl.querySelector(`.arvnfig-layers-row[data-layer="${name}"] input[type="checkbox"]`);
       const rows = [...panel.contentEl.querySelectorAll(".arvnfig-layers-row")].map((r) => r.dataset.layer);
       ok(JSON.stringify(rows) === JSON.stringify(["layer1", "layer2", "scene b"]), `layers panel: lists the note's layers in order: ${JSON.stringify(rows)}`);
 
@@ -1659,6 +1680,128 @@
         await wait(200);
       }
 
+      // Colors: each shown layer's text has its own color.
+      {
+        cm.dispatch({ selection: { anchor: 0 } });
+        Object.assign(plugin().settings.layerNotes[path], { hidden: [], rules: [] });
+        await plugin().saveSettings();
+        plugin().redrawLayers();
+        await wait(300);
+        const colored = [...cm.contentDOM.querySelectorAll(".arvnfig-layer-text")].map((e) => e.getAttribute("style"));
+        const distinct = new Set(colored.map((c) => /color: ([^;]+)/.exec(c ?? "")?.[1]));
+        ok(colored.length >= 2 && distinct.size >= 2, `layers look: layers get different colors: ${JSON.stringify([...distinct])}`);
+        const c = plugin().settings.layerNotes[path];
+        c.styles = { layer2: { bold: true } };
+        c.colors = { layer2: "#ff0000" };
+        await plugin().saveSettings();
+        plugin().redrawLayers();
+        await wait(200);
+        const styled = [...cm.contentDOM.querySelectorAll(".arvnfig-layer-text")].map((e) => e.getAttribute("style")).find((st) => st?.includes("#ff0000") || st?.includes("rgb(255, 0, 0)"));
+        ok(!!styled && styled.includes("font-weight"), `layers look: a picked color and bold: ${styled}`);
+        panel.draw();
+        ok(panel.contentEl.querySelector('.arvnfig-layers-row[data-layer="layer2"] input[type="color"]')?.value === "#ff0000", "layers look: the panel's dot shows the color");
+      }
+
+      // The marker at the end of a layer whose tags are hidden.
+      {
+        plugin().settings.layerOptions.marker = true;
+        plugin().redrawLayers();
+        cm.dispatch({ selection: { anchor: 0 } });
+        await wait(200);
+        const markers = cm.contentDOM.querySelectorAll(".arvnfig-layer-marker");
+        ok(markers.length === 3 && lineText("My text").includes("📑"), `layers marker: shown at the end of each layer: ${markers.length}`);
+        markers[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        await wait(200);
+        ok(lineText("My text").includes("[l layer1]"), `layers marker: clicking it shows the tags: ${JSON.stringify(lineText("My text"))}`);
+        plugin().settings.layerOptions.marker = false;
+        const end = cm.state.doc.length;
+        cm.dispatch({ changes: { from: end, insert: "\nGap [= gap]  [/=] here" }, selection: { anchor: 0 } });
+        await wait(250);
+        const gapMarkers = [...cm.contentDOM.querySelectorAll(".arvnfig-layer-marker")];
+        ok(gapMarkers.length === 1 && gapMarkers[0].classList.contains("is-empty"), `layers marker: off, but a layer of only spaces still gets one: ${gapMarkers.length}`);
+        await panel.refresh();
+        ok(!!panel.contentEl.querySelector('.arvnfig-layers-row[data-layer="gap"]'), "layers: [= name] tags are layers");
+        cm.dispatch({ changes: { from: end, to: cm.state.doc.length } });
+        await wait(200);
+      }
+
+      // The closing tag typed for you.
+      {
+        plugin().settings.layerOptions.autoClose = true;
+        app.workspace.setActiveLeaf(leaf, { focus: true });
+        cm.focus();
+        const EV = cm.constructor;
+        const typeKey = (ch) => {
+          const at = cm.state.selection.main.head;
+          const handled = cm.state.facet(EV.inputHandler).some((h) => h(cm, at, at, ch, () => null));
+          if (!handled) cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+        };
+        const lastLine = () => cm.state.doc.line(cm.state.doc.lines).text;
+        const start = cm.state.doc.length;
+        cm.dispatch({ changes: { from: start, insert: "\nAuto [= mine" }, selection: { anchor: start + 13 } });
+        typeKey("]");
+        await wait(200);
+        ok(lastLine() === "Auto [= mine][/=]" && cm.state.selection.main.head === cm.state.doc.length - 4, `layers auto-close: typing ] adds [/=]: ${JSON.stringify(lastLine())}`);
+        // Obsidian's own ] (from typing [) is typed over, not doubled.
+        const at2 = cm.state.doc.length;
+        cm.dispatch({ changes: { from: at2, insert: " [l two]" }, selection: { anchor: at2 + 7 } });
+        typeKey("]");
+        await wait(200);
+        ok(lastLine() === "Auto [= mine][/=] [l two][/l]", `layers auto-close: uses Obsidian's ], and [l gets [/l]: ${JSON.stringify(lastLine())}`);
+        // Picking from the suggestions adds it too.
+        cm.dispatch({ selection: { anchor: cm.state.doc.length } });
+        const items = () => [...document.querySelectorAll(".suggestion-container .suggestion-item")].map((e) => e.textContent);
+        for (const ch of " [= sc") {
+          const at = cm.state.selection.main.head;
+          cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+          await wait(50);
+        }
+        await wait(400);
+        ok(items().includes("scene b"), `layer suggestions: [= lists the layers: ${JSON.stringify(items())}`);
+        cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+        await wait(300);
+        ok(lastLine().endsWith(" [= scene b][/=]"), `layer suggestions: picking adds the closing tag: ${JSON.stringify(lastLine())}`);
+        plugin().settings.layerOptions.autoClose = false;
+        cm.dispatch({ changes: { from: start, to: cm.state.doc.length } });
+        await wait(200);
+      }
+
+      // Rename a layer from the panel: every tag, and its settings.
+      {
+        await panel.refresh();
+        const before = (cm.state.doc.toString().match(/\[l scene b\]/g) ?? []).length;
+        await panel.renameLayer("scene b", "scene c");
+        await wait(300);
+        const text = cm.state.doc.toString();
+        ok(before === 1 && text.includes("[l scene c]") && !text.includes("scene b"), `layers rename: the tags change: ${JSON.stringify(text.slice(text.indexOf("[l scene"), text.indexOf("[l scene") + 14))}`);
+        ok(!JSON.stringify(plugin().settings.layerNotes[path]).includes("scene b"), "layers rename: the note's layer settings follow");
+        leaf.view.editor.undo();
+        await wait(200);
+        ok(cm.state.doc.toString().includes("[l scene b]"), "layers rename: one undo puts it back");
+        cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body2 } });
+        await wait(200);
+      }
+
+      // "And vice versa" makes two layers exclusive.
+      {
+        const c = plugin().settings.layerNotes[path] ?? { hidden: [], groups: [], rules: [] };
+        c.hidden = [];
+        c.rules = [{ when: { kind: "layer", name: "layer1", shown: true }, then: [{ show: false, kind: "layer", name: "layer2" }], both: true }];
+        plugin().settings.layerNotes[path] = c;
+        await plugin().saveSettings();
+        await panel.refresh();
+        panel.draw();
+        box("layer2").click(); // hide layer2
+        await wait(200);
+        box("layer2").click(); // show it: layer1 hides
+        await wait(300);
+        ok(JSON.stringify(plugin().settings.layerNotes[path].hidden) === JSON.stringify(["layer1"]), `layers rules: and vice versa: ${JSON.stringify(plugin().settings.layerNotes[path].hidden)}`);
+        box("layer1").click(); // show layer1: layer2 hides
+        await wait(300);
+        ok(JSON.stringify(plugin().settings.layerNotes[path].hidden) === JSON.stringify(["layer2"]), `layers rules: and vice versa, the first way: ${JSON.stringify(plugin().settings.layerNotes[path].hidden)}`);
+        ok(panel.contentEl.querySelector(".arvnfig-layers-both input")?.checked === true, "layers rules: the vice versa checkbox shows");
+      }
+
       // Setting off: tags show and nothing is hidden.
       plugin().settings.layers = false;
       cm.dispatch({ selection: { anchor: 0 } });
@@ -1668,6 +1811,8 @@
     } finally {
       plugin().settings.layers = true;
       plugin().settings.layerNotes = savedNotes;
+      plugin().settings.layerOptions = savedLook;
+      plugin().redrawLayers?.();
       await plugin().saveSettings();
       panelLeaf?.detach();
       if (leaf.view.getMode?.() !== "source") await leaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false } });
@@ -1689,8 +1834,7 @@
     const click = (el, opts = {}) => el.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true, ...opts }));
     const body3 = "Intro [&red herring]\n\nMiddle.\n\nEnd [&Red Herring|the clue]\n`[&code]` and [&solo]";
     try {
-      api.testing.ignoreBrass = true;
-      Object.assign(plugin().settings.threads, { enabled: true, display: "right", reach: "linked", deleteLeaves: "text" });
+      Object.assign(plugin().settings.threads, { enabled: true, display: "right", reach: "linked", deleteLeaves: "text", color: "", ampersands: true });
       other = app.vault.getAbstractFileByPath(otherPath) ?? await app.vault.create(otherPath, "Elsewhere [&red herring]");
       // Linked to the test note, so it's within reach (Dev has other notes with threads).
       await app.vault.modify(other, "Elsewhere [&red herring] [[Strict Heading Test]]");
@@ -1791,16 +1935,88 @@
       await wait(300);
       ok(widgets().length === 0 && lineOf("`[&code]` and [&solo]") !== undefined, "threads: setting off draws nothing");
       plugin().settings.threads.enabled = true;
-      api.testing.ignoreBrass = false;
+      cm.dispatch({ selection: { anchor: 0 } });
       plugin().redrawThreads();
       await wait(300);
-      if (app.plugins.enabledPlugins.has("brass") && app.plugins.plugins.brass?.settings?.threadsEnabled !== false) {
-        ok(widgets().length === 0, "threads: left to Brass while Brass has threads on");
-      } else {
-        out.push("SKIP threads: Brass yield check: Brass's threads are off here");
+      ok(widgets().length > 0, `threads: drawn even with Brass on (threads moved to Arvnfig) (${widgets().length}, ${JSON.stringify(cm.state.doc.toString().slice(0, 120))})`);
+
+      // Brass's Show and hide setting hides threads in a script: Arvnfig draws none.
+      {
+        const brass = app.plugins.plugins.brass;
+        if (typeof brass?.threadWay !== "function") ok(false, "threads: Brass has threadWay (install the current Brass in Dev)");
+        else {
+          const real = brass.threadWay;
+          ok(real(leaf.view.file) === "show", "threads: Brass says show for a plain note");
+          for (const way of ["hide", "fold"]) {
+            brass.threadWay = () => way;
+            cm.dispatch({});
+            await wait(200);
+            ok(widgets().length === 0, `threads: none drawn when Brass's setting is "${way}" (${widgets().length})`);
+          }
+          brass.threadWay = real;
+          cm.dispatch({});
+          await wait(200);
+          ok(widgets().length > 0, "threads: drawn again when Brass shows them");
+        }
       }
+
+      // Typing: "&&" starts a thread, "]" steps over its own "]".
+      {
+        app.workspace.setActiveLeaf(leaf, { focus: true });
+        cm.focus();
+        const EV = cm.constructor;
+        const typeKey = (ch) => {
+          const at = cm.state.selection.main.head;
+          const handled = cm.state.facet(EV.inputHandler).some((h) => h(cm, at, at, ch, () => null));
+          if (!handled) cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+        };
+        const lastLine = () => cm.state.doc.line(cm.state.doc.lines).text;
+        const start = cm.state.doc.length;
+        cm.dispatch({ changes: { from: start, insert: "\nAmp " }, selection: { anchor: start + 5 } });
+        typeKey("&"); typeKey("&");
+        ok(lastLine() === "Amp [&]" && cm.state.selection.main.head === cm.state.doc.length - 1, `threads: && becomes [&] with the cursor inside (${JSON.stringify(lastLine())})`);
+        for (const ch of "gun") typeKey(ch);
+        typeKey("]");
+        ok(lastLine() === "Amp [&gun]" && cm.state.selection.main.head === cm.state.doc.length, `threads: ] steps over the thread's own ] (${JSON.stringify(lastLine())})`);
+        typeKey(" "); typeKey("["); typeKey("&"); typeKey("&");
+        ok(lastLine().startsWith("Amp [&gun] [&&"), `threads: [&& stays as typed (${JSON.stringify(lastLine())})`);
+        plugin().settings.threads.ampersands = false;
+        cm.dispatch({ selection: { anchor: cm.state.doc.length } });
+        typeKey(" "); typeKey("&"); typeKey("&");
+        ok(lastLine().endsWith(" &&"), "threads: && stays as typed with the setting off");
+        plugin().settings.threads.ampersands = true;
+        const s2 = cm.state.doc.length;
+        cm.dispatch({ changes: { from: 0, to: s2, insert: body3 }, selection: { anchor: 0 } });
+        await wait(300);
+      }
+
+      // Color: a CSS variable on the window.
+      plugin().settings.threads.color = "#123456";
+      plugin().redrawThreads();
+      ok(document.body.style.getPropertyValue("--arvnfig-thread-color") === "#123456", "threads: color set on the window");
+      plugin().settings.threads.color = "";
+      plugin().redrawThreads();
+      ok(document.body.style.getPropertyValue("--arvnfig-thread-color") === "", "threads: no color = theme's orange");
+
+      // Follow link with the cursor in a thread goes to its next place.
+      {
+        const first = body3.indexOf("[&red herring]") + 3;
+        cm.dispatch({ selection: { anchor: first } });
+        app.workspace.setActiveLeaf(leaf, { focus: true });
+        const cmd = app.commands.commands["editor:follow-link"];
+        const check = cmd.checkCallback ? cmd.checkCallback(true) : cmd.editorCheckCallback?.(true, leaf.view.editor, leaf.view);
+        ok(check === true, "threads: Follow link is offered in a thread");
+        app.commands.executeCommandById("editor:follow-link");
+        await wait(400);
+        const at = cm.state.selection.main.head;
+        ok(at >= body3.indexOf("[&Red Herring") && at <= body3.indexOf("[&Red Herring") + 30, `threads: Follow link goes to the next place (${at})`);
+      }
+
+      // Brass's old settings come over.
+      const got = api.fromBrass({ threadsEnabled: false, threadDisplay: "icon", threadColor: "#abcdef", threadDeleteLeaves: "nothing", threadAmpersands: false, other: 1 });
+      ok(JSON.stringify(got) === JSON.stringify({ enabled: false, display: "icon", color: "#abcdef", deleteLeaves: "nothing", ampersands: false }), `threads: Brass settings carried over (${JSON.stringify(got)})`);
+      ok(api.fromBrass({ fontSize: 12 }) === null, "threads: nothing to carry over without Brass thread settings");
     } finally {
-      api.testing.ignoreBrass = false;
       plugin().settings.threads = savedThreads;
       await plugin().saveSettings();
       plugin().redrawThreads();
@@ -2001,6 +2217,113 @@
   }
 
   // Settings: the index of features at the top.
+  // Join lines: selected lines, or the paragraph, into one line.
+  if (want("join")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    try {
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      // Focusing can move the cursor a moment later: set the selection after the text.
+      const set = async (text, anchor, head = anchor) => {
+        cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text } });
+        await wait(150);
+        cm.dispatch({ selection: { anchor, head } });
+      };
+      const join = async () => { app.commands.executeCommandById("arvnfig:join-lines"); await wait(200); };
+      const t1 = "Top\n\nThis.\nThis.\n\nThis.\n\nEnd";
+      await set(t1, t1.indexOf("This."), t1.indexOf("End") - 2);
+      await join();
+      ok(cm.state.doc.toString() === "Top\n\nThis. This. This.\n\nEnd", `join: the selected lines and the blank lines between: ${JSON.stringify(cm.state.doc.toString())}`);
+      leaf.view.editor.undo();
+      await wait(100);
+      ok(cm.state.doc.toString() === t1, "join: one undo");
+      const t2 = "Para one\nstill one\n- and a bullet\n\nNext";
+      await set(t2, 3);
+      await join();
+      ok(cm.state.doc.toString() === "Para one still one and a bullet\n\nNext", `join: the paragraph around the cursor, bullet off: ${JSON.stringify(cm.state.doc.toString())}`);
+      const t3 = "Alone\n\n\nNext line\nmore";
+      await set(t3, 2);
+      await join();
+      ok(cm.state.doc.toString() === "Alone Next line\nmore", `join: a line on its own joins the next: ${JSON.stringify(cm.state.doc.toString())}`);
+      const t4 = "a\nb\n\nc\nd";
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: t4 }, selection: { anchor: 0, head: 0 } });
+      cm.dispatch({ selection: cm.state.selection.constructor.create([cm.state.selection.constructor.cursor(0), cm.state.selection.constructor.cursor(5)]) });
+      await join();
+      ok(cm.state.doc.toString() === "a b\n\nc d", `join: several cursors: ${JSON.stringify(cm.state.doc.toString())}`);
+      plugin().settings.joinLines.joiner = "";
+      await set("日本語の\n文章", 0);
+      await join();
+      ok(cm.state.doc.toString() === "日本語の文章", `join: nothing between: ${JSON.stringify(cm.state.doc.toString())}`);
+      plugin().settings.joinLines.joiner = " ";
+    } finally {
+      plugin().settings.joinLines.joiner = " ";
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
+      await wait(200);
+    }
+  }
+
+  // Headings to aliases, and picking one links the heading.
+  if (want("aliases")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const p = "Arvnfig Alias Test.md";
+    const old = app.vault.getAbstractFileByPath(p);
+    if (old) await app.vault.delete(old);
+    const file = await app.vault.create(p, "---\naliases:\n  - Mine\n---\n# Office Room\ntext\n## Hall: east\n### Deep one\n# Office room\n");
+    const saved = cm.state.doc.toString();
+    try {
+      for (let i = 0; i < 30 && !app.metadataCache.getFileCache(file)?.headings; i++) await wait(100);
+      const otherLeaf = app.workspace.getLeaf("tab");
+      await otherLeaf.openFile(file);
+      await wait(400);
+      app.commands.executeCommandById("arvnfig:headings-to-aliases");
+      await wait(1200);
+      const aliases = () => app.metadataCache.getFileCache(file)?.frontmatter?.aliases;
+      ok(JSON.stringify(aliases()) === JSON.stringify(["Mine", "Office Room", "Hall east", "Deep one"]), `aliases: headings added after your own: ${JSON.stringify(aliases())}`);
+      ok(JSON.stringify(plugin().settings.headingAliases.added[p]) === JSON.stringify(["Office Room", "Hall east", "Deep one"]), "aliases: remembers which it added");
+      // Picking an alias in the suggestions inserts [[note|alias]]: that becomes a heading link.
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(200);
+      cm.dispatch({ changes: { from: cm.state.doc.length, insert: "\nGo to [[]]" }, selection: { anchor: cm.state.doc.length + 9 } });
+      const at = cm.state.selection.main.head;
+      cm.dispatch({ changes: { from: at, insert: "Arvnfig Alias Test|Hall east" }, userEvent: "input.complete" });
+      await wait(200);
+      const last = () => cm.state.doc.line(cm.state.doc.lines).text;
+      ok(last() === "Go to [[Arvnfig Alias Test#Hall east|Hall east]]", `aliases: picking one links the heading: ${JSON.stringify(last())}`);
+      leaf.view.editor.undo();
+      await wait(100);
+      ok(last() === "Go to [[]]", `aliases: one undo takes the whole link: ${JSON.stringify(last())}`);
+      cm.dispatch({ changes: { from: cm.state.doc.line(cm.state.doc.lines).to - 2, insert: "Arvnfig Alias Test|Mine" }, userEvent: "input.complete" });
+      await wait(200);
+      ok(last() === "Go to [[Arvnfig Alias Test|Mine]]", `aliases: your own alias stays a note link: ${JSON.stringify(last())}`);
+      // A heading goes: its alias goes too, your own stays.
+      await app.vault.process(file, (t) => t.replace("### Deep one\n", ""));
+      for (let i = 0; i < 20 && (app.metadataCache.getFileCache(file)?.headings ?? []).some((h) => h.heading === "Deep one"); i++) await wait(100);
+      app.workspace.setActiveLeaf(otherLeaf, { focus: true });
+      app.commands.executeCommandById("arvnfig:headings-to-aliases");
+      await wait(1200);
+      ok(JSON.stringify(aliases()) === JSON.stringify(["Mine", "Office Room", "Hall east"]), `aliases: a removed heading's alias goes: ${JSON.stringify(aliases())}`);
+      // Automatic, with the property.
+      await app.fileManager.processFrontMatter(file, (fm) => { fm["heading aliases"] = true; });
+      await app.vault.process(file, (t) => t + "## Brand new\n");
+      await wait(2500);
+      ok(aliases()?.includes("Brand new"), `aliases: with the property, updated when the note changes: ${JSON.stringify(aliases())}`);
+      await app.fileManager.processFrontMatter(file, (fm) => { fm["heading aliases"] = false; });
+      await wait(1500);
+      app.commands.executeCommandById("arvnfig:remove-heading-aliases");
+      await wait(1200);
+      ok(JSON.stringify(aliases()) === JSON.stringify(["Mine"]), `aliases: Remove leaves your own: ${JSON.stringify(aliases())}`);
+      otherLeaf.detach();
+    } finally {
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
+      delete plugin().settings.headingAliases.added[p];
+      const f2 = app.vault.getAbstractFileByPath(p);
+      if (f2) await app.vault.delete(f2);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(200);
+    }
+  }
+
   if (want("settings")) {
     app.setting.open();
     app.setting.openTabById("arvnfig");
@@ -2009,7 +2332,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 14, `settings index: at the top, 14 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 15, `settings index: at the top, 15 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Every arrow goes to a setting further down.
@@ -2022,7 +2345,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 11 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 12 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -2038,7 +2361,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 9 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 11 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

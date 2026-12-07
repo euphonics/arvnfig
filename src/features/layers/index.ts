@@ -1,29 +1,30 @@
-// Layers: wrap text in [l name] … [/l] to put it on a layer, and show or hide
+// Layers: wrap text in [= name] … [/=] to put it on a layer, and show or hide
 // layers from the Layers panel. Hidden layers fold away in the editor and
 // are left out of reading view and of Copy as rich text / clean text.
 
 import { MarkdownView, Notice, type Plugin, type TAbstractFile, type TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
-import { layersChanged, layersEditor } from "./editor";
+import { layersChanged, layersEditor, type LayerOptions } from "./editor";
 import { LAYERS_VIEW, LayersView, PANEL_CSS, layersInNote } from "./panel";
-import { applyLayers, parseText, type ParsedLayers } from "./parse";
+import { TAG_SOURCE, applyLayers, parseText, type ParsedLayers } from "./parse";
 import { LayerSuggest } from "./suggest";
 import { LayerStore, type LayerData } from "./store";
 
 export type { LayerData } from "./store";
+export { DEFAULT_LAYER_OPTIONS, type LayerOptions } from "./editor";
 
 /** Set while layers are on: used by the copy commands. */
 export const layerFilter: { apply: ((path: string, text: string) => string) | null } = { apply: null };
 
-const TAG = /\[[lL] ([^\]\n]*[^\]\s][^\]\n]*)\]|\[\/[lL]\]/g;
+const TAG = new RegExp(TAG_SOURCE, "g");
 
-export function registerLayers(plugin: Plugin, data: () => LayerData, save: () => void, enabled: () => boolean): LayerStore {
+export function registerLayers(plugin: Plugin, data: () => LayerData, save: () => void, enabled: () => boolean, options: () => LayerOptions): { store: LayerStore; redraw: () => void } {
   const { app } = plugin;
   const store = new LayerStore(data, save);
   const isHidden = (path: string, name: string) => enabled() && store.isHidden(path, name);
 
-  plugin.registerEditorExtension(layersEditor(isHidden, enabled));
-  plugin.registerEditorSuggest(new LayerSuggest(app, enabled));
+  plugin.registerEditorExtension(layersEditor(isHidden, enabled, (path) => store.peek(path), options));
+  plugin.registerEditorSuggest(new LayerSuggest(app, enabled, () => options().autoClose));
   plugin.registerView(LAYERS_VIEW, (leaf) => new LayersView(leaf, store));
   const style = document.head.createEl("style", { attr: { id: "arvnfig-layers-css" } });
   style.textContent = PANEL_CSS;
@@ -32,7 +33,7 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
   plugin.register(() => { layerFilter.apply = null; });
 
   // Show the change in every open view of the note.
-  store.onChange((path) => refreshViews(plugin, path));
+  store.onChange((key) => refreshViews(plugin, (path) => store.covers(key, path)));
 
   plugin.registerEvent(app.vault.on("rename", (file: TAbstractFile, oldPath: string) => store.renamed(oldPath, file.path)));
   plugin.registerEvent(app.vault.on("delete", (file: TAbstractFile) => store.renamed(file.path, null)));
@@ -89,7 +90,11 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
     hideInElement(el, open, (name) => isHidden(ctx.sourcePath, name));
   });
 
-  return store;
+  const redraw = () => plugin.app.workspace.iterateAllLeaves((leaf) => {
+    const v = leaf.view;
+    if (v instanceof MarkdownView) (v.editor as unknown as { cm?: EditorView }).cm?.dispatch({ effects: layersChanged.of(null) });
+  });
+  return { store, redraw };
 }
 
 /** Take hidden layers and tags out of rendered text. `stack`: open layers (hidden or not). */
@@ -137,10 +142,10 @@ function hideInElement(el: HTMLElement, stack: boolean[], isHidden: (name: strin
 }
 
 /** Redraw every open editor and reading view of a note. */
-function refreshViews(plugin: Plugin, path: string): void {
+function refreshViews(plugin: Plugin, affects: (path: string) => boolean): void {
   plugin.app.workspace.iterateAllLeaves((leaf) => {
     const v = leaf.view;
-    if (!(v instanceof MarkdownView) || v.file?.path !== path) return;
+    if (!(v instanceof MarkdownView) || !v.file || !affects(v.file.path)) return;
     (v.editor as unknown as { cm?: EditorView }).cm?.dispatch({ effects: layersChanged.of(null) });
     (v as unknown as { previewMode?: { rerender(full?: boolean): void } }).previewMode?.rerender(true);
   });

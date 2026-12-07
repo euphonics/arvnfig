@@ -4,7 +4,7 @@
 // Runs when panes, tabs or notes change, never while you type.
 
 import { TFile, type Plugin, type WorkspaceLeaf } from "obsidian";
-import { projectFor, type ProjectSettings } from "./projects";
+import { projectFor, type Project, type ProjectSettings } from "./projects";
 
 const ON_LEAF = "arvnfig-project-bg";
 const ON_ROOT = "arvnfig-project-bg-root";
@@ -26,7 +26,7 @@ export const BACKGROUND_CSS = `
 
 interface LeafInternals { containerEl: HTMLElement; getContainer?: () => { containerEl: HTMLElement } }
 
-export function registerProjectBackgrounds(plugin: Plugin, settings: () => ProjectSettings): () => void {
+export function registerProjectBackgrounds(plugin: Plugin, settings: () => ProjectSettings, list: () => readonly Project[]): () => void {
   const { app } = plugin;
   const style = document.head.createEl("style", { attr: { id: "arvnfig-project-bg-css" } });
   style.textContent = BACKGROUND_CSS;
@@ -55,7 +55,7 @@ export function registerProjectBackgrounds(plugin: Plugin, settings: () => Proje
   /** The image for a pane's note, as a URL the window can load, or "". */
   const imageFor = (leaf: WorkspaceLeaf): string => {
     const file = (leaf.view as { file?: TFile | null }).file;
-    const project = projectFor(settings().list, file?.path);
+    const project = projectFor(list(), file?.path);
     if (!project?.background) return "";
     const image = app.vault.getAbstractFileByPath(project.background.trim());
     return image instanceof TFile ? app.vault.getResourcePath(image) : "";

@@ -53,6 +53,8 @@ function groupByNote(places: readonly ThreadPlace[]): { path: string; places: Th
 export const THREADS_CSS = `
 .arvnfig-thread { cursor: pointer; color: var(--arvnfig-thread-color, var(--color-orange)); white-space: nowrap; }
 .arvnfig-thread:hover { text-decoration: underline; }
+.arvnfig-thread-italic { font-style: italic; }
+.arvnfig-thread-bold { font-weight: var(--bold-weight, bold); }
 .arvnfig-thread-with-text.arvnfig-thread-right .arvnfig-thread-spool { margin-left: 0.15em; }
 .arvnfig-thread-with-text.arvnfig-thread-left .arvnfig-thread-spool { margin-right: 0.15em; }
 .markdown-source-view.mod-cm6 .arvnfig-thread-source, .markdown-source-view.mod-cm6 .arvnfig-thread-source * { color: var(--arvnfig-thread-color, var(--color-orange)); }

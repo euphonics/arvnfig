@@ -1,6 +1,6 @@
-// Layer suggestions: typing [l lists the note's layers, so an existing one can
-// be picked instead of typed. Picking inserts [l name]; the closing [/l] is
-// left to you, since you're usually wrapping text that's already there.
+// Layer suggestions: typing [= (or [l) lists the note's layers, so an existing
+// one can be picked instead of typed. Picking inserts [= name], and the
+// closing [/=] after it unless that's turned off in the settings.
 
 import {
   EditorSuggest,
@@ -16,11 +16,11 @@ import { layerNames, layerState } from "./parse";
 
 interface LayerSuggestion { name: string; isNew: boolean }
 
-/** "[l", or "[l " and the start of a name, just before the cursor. */
-const TRIGGER = /\[[lL](?: ([^\]\n]*))?$/;
+/** "[=" or "[l", or that and a space and the start of a name, just before the cursor. */
+const TRIGGER = /\[([lL]|=)(?: ([^\]\n]*))?$/;
 
 export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
-  constructor(app: App, private enabled: () => boolean) {
+  constructor(app: App, private enabled: () => boolean, private autoClose: () => boolean) {
     super(app);
     this.limit = 50;
     this.setInstructions([
@@ -36,7 +36,7 @@ export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
     const m = TRIGGER.exec(before);
     // "[[l" is a link, and "\[l" is plain text.
     if (!m || before[m.index - 1] === "[" || before[m.index - 1] === "\\") return null;
-    return { start: { line: cursor.line, ch: m.index }, end: cursor, query: m[1] ?? "" };
+    return { start: { line: cursor.line, ch: m.index }, end: cursor, query: m[2] ?? "" };
   }
 
   getSuggestions(ctx: EditorSuggestContext): LayerSuggestion[] {
@@ -63,10 +63,14 @@ export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
     const ctx = this.context;
     if (!ctx) return;
     const { editor, start, end } = ctx;
-    const tag = `[l ${s.name}]`;
-    // Obsidian may have already closed the bracket: "[l|]".
+    // Keep the symbol typed: [l gets [l name][/l], [= gets [= name][/=].
+    const symbol = editor.getRange({ line: start.line, ch: start.ch + 1 }, { line: start.line, ch: start.ch + 2 });
+    const tag = `[${symbol} ${s.name}]`;
+    // Obsidian may have already closed the bracket: "[=|]".
     const closed = editor.getRange(end, { line: end.line, ch: end.ch + 1 }) === "]";
-    editor.replaceRange(tag, start, closed ? { line: end.line, ch: end.ch + 1 } : end);
+    const rest = editor.getLine(end.line).slice(end.ch + (closed ? 1 : 0));
+    const close = this.autoClose() && !rest.startsWith("[/") ? `[/${symbol}]` : "";
+    editor.replaceRange(tag + close, start, closed ? { line: end.line, ch: end.ch + 1 } : end);
     editor.setCursor({ line: start.line, ch: start.ch + tag.length });
   }
 }

@@ -1,10 +1,10 @@
 // The Layers panel: the current note's layers with checkboxes, groups made by
 // dragging layers, and if/then rules.
 
-import { ItemView, MarkdownView, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownView, Menu, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { EditorView } from "@codemirror/view";
-import { layerNames, layerState, parseText } from "./parse";
-import type { LayerRule, LayerStore, NoteLayers } from "./store";
+import { layerNames, layerState, parseText, scanText, type LayerToken } from "./parse";
+import { folderKeys, folderLabel, layerColors, renameInConfig, type LayerRule, type LayerStore, type LayerStyle, type NoteLayers } from "./store";
 
 export const LAYERS_VIEW = "arvnfig-layers";
 
@@ -36,6 +36,15 @@ export const PANEL_CSS = `
 .arvnfig-layers-rule-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 2px 0; }
 .arvnfig-layers-rule-line.is-action { padding-left: 12px; }
 .arvnfig-layers-rule-line .dropdown { font-size: var(--font-ui-smaller); height: auto; padding: 1px 22px 1px 6px; max-width: 150px; }
+.arvnfig-layers-swatch { width: 14px; height: 14px; padding: 0; border: none; border-radius: 50%; cursor: pointer; flex: none; background: none; }
+.arvnfig-layers-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.arvnfig-layers-swatch::-webkit-color-swatch { border: 1px solid var(--background-modifier-border); border-radius: 50%; }
+.arvnfig-layers-name.is-bold { font-weight: var(--font-bold); }
+.arvnfig-layers-name.is-italic { font-style: italic; }
+.arvnfig-layers-name.is-underline { text-decoration: underline; }
+.arvnfig-layers-scope { display: flex; align-items: center; gap: 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); margin-bottom: 8px; }
+.arvnfig-layers-scope .dropdown { font-size: var(--font-ui-smaller); height: auto; padding: 1px 22px 1px 6px; }
+.arvnfig-layers-both { display: flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 2px 0 0 12px; cursor: pointer; }
 .arvnfig-layers-link { font-size: var(--font-ui-smaller); padding: 0 6px; height: auto; background: none; box-shadow: none; color: var(--text-accent); }
 `;
 const DRAG_TYPE = "text/arvnfig-layer";
@@ -57,6 +66,7 @@ export class LayersView extends ItemView {
   private names: string[] = [];
   private stopListening: (() => void) | null = null;
   private renameTarget: string | null = null;
+  private layerRenameTarget: string | null = null;
 
   constructor(leaf: WorkspaceLeaf, private store: LayerStore) {
     super(leaf);
@@ -68,7 +78,7 @@ export class LayersView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.contentEl.addClass("arvnfig-layers-panel");
-    this.stopListening = this.store.onChange((path) => { if (path === this.file?.path) this.draw(); });
+    this.stopListening = this.store.onChange((key) => { if (this.file && this.store.covers(key, this.file.path)) this.draw(); });
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => void this.refresh()));
     this.registerEvent(this.app.workspace.on("file-open", () => void this.refresh()));
     // Layers added or removed while typing: look again once typing pauses.
@@ -90,7 +100,7 @@ export class LayersView extends ItemView {
     // The panel itself or another sidebar having focus keeps the last note.
     if (active && active.extension === "md") this.file = active;
     const names = this.file ? await layersInNote(this.app, this.file) : [];
-    if (this.renameTarget === null || names.join("\n") !== this.names.join("\n")) {
+    if ((this.renameTarget === null && this.layerRenameTarget === null) || names.join("\n") !== this.names.join("\n")) {
       this.names = names;
       this.draw();
     }
@@ -115,8 +125,9 @@ export class LayersView extends ItemView {
     const cfg = this.cfg();
     const header = el.createDiv({ cls: "arvnfig-layers-header" });
     header.createDiv({ cls: "arvnfig-layers-title", text: this.file.basename });
+    this.drawScope(el);
     if (this.names.length === 0) {
-      el.createDiv({ cls: "arvnfig-layers-empty", text: "No layers in this note. Wrap text in [l name] and [/l] to make one." });
+      el.createDiv({ cls: "arvnfig-layers-empty", text: "No layers in this note. Wrap text in [= name] and [/=] to make one." });
       return;
     }
     const buttons = header.createDiv({ cls: "arvnfig-layers-buttons" });
@@ -147,6 +158,25 @@ export class LayersView extends ItemView {
     });
 
     this.drawRules(el, cfg);
+  }
+
+  /** Whether this note's layers are its own or shared with its folder. */
+  private drawScope(parent: HTMLElement): void {
+    if (!this.file) return;
+    const path = this.file.path;
+    const shared = this.store.sharedFolder(path);
+    const folder = shared ?? folderKeys(path)[0];
+    const row = parent.createDiv({ cls: "arvnfig-layers-scope", attr: { "aria-label": "Shared: what's hidden, groups, rules, colors and styles are the same in every note in the folder and its subfolders, so layers with the same names follow from note to note." } });
+    row.createSpan({ text: "Layers for" });
+    const s = row.createEl("select", { cls: "dropdown" });
+    s.createEl("option", { value: "note", text: "this note only" });
+    s.createEl("option", { value: "folder", text: `every note in ${folderLabel(folder)}` });
+    s.value = shared ? "folder" : "note";
+    s.addEventListener("change", () => {
+      const result = this.store.setScope(path, s.value === "folder");
+      if (result === "joined") new Notice(`This note now uses the layers shared in ${folderLabel(folder)}. Its own settings were dropped.`);
+      this.draw();
+    });
   }
 
   /** A group with its checkbox and layers, or the ungrouped layers (`name` null). */
@@ -188,14 +218,45 @@ export class LayersView extends ItemView {
       remove.addEventListener("click", () => this.deleteGroup(name));
       if (layers.length === 0) box.createDiv({ cls: "arvnfig-layers-hint", text: "Drop layers here" });
     }
+    const colors = layerColors(cfg, this.names);
     for (const layer of layers) {
       const row = box.createDiv({ cls: "arvnfig-layers-row", attr: { draggable: "true" } });
       row.dataset.layer = layer;
-      const label = row.createEl("label");
-      const check = label.createEl("input", { type: "checkbox" });
-      check.checked = !cfg.hidden.includes(layer);
-      check.addEventListener("change", () => this.setShown([layer], check.checked));
-      label.createSpan({ text: layer });
+      if (this.layerRenameTarget === layer) {
+        const input = row.createEl("input", { type: "text", cls: "arvnfig-layers-rename", value: layer });
+        window.setTimeout(() => { input.focus(); input.select(); }, 0);
+        const done = (keep: boolean) => {
+          if (this.layerRenameTarget !== layer) return;
+          this.layerRenameTarget = null;
+          const next = input.value.trim();
+          if (keep && next && next !== layer) void this.renameLayer(layer, next);
+          else this.draw();
+        };
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); });
+        input.addEventListener("blur", () => done(true));
+      } else {
+        const label = row.createEl("label");
+        const check = label.createEl("input", { type: "checkbox" });
+        check.checked = !cfg.hidden.includes(layer);
+        check.addEventListener("change", () => this.setShown([layer], check.checked));
+        const look = cfg.styles?.[layer];
+        const name = label.createSpan({ cls: "arvnfig-layers-name", text: layer, attr: { "aria-label": "Double-click to rename" } });
+        name.toggleClass("is-bold", !!look?.bold);
+        name.toggleClass("is-italic", !!look?.italic);
+        name.toggleClass("is-underline", !!look?.underline);
+        name.addEventListener("dblclick", (e) => { e.preventDefault(); this.layerRenameTarget = layer; this.draw(); });
+      }
+      // The color sits on the right, so the checkbox is the only control left of the name.
+      const swatch = row.createEl("input", { type: "color", cls: "arvnfig-layers-swatch", attr: { "aria-label": "Color of this layer's text" } });
+      swatch.value = toHex(colors.get(layer) ?? "", this.contentEl);
+      swatch.addEventListener("change", () => {
+        const c = this.cfg();
+        c.colors = { ...(c.colors ?? {}), [layer]: swatch.value };
+        this.save(c);
+      });
+      const more = row.createSpan({ cls: "clickable-icon arvnfig-layers-remove", attr: { "aria-label": "Rename, style" } });
+      setIcon(more, "more-horizontal");
+      more.addEventListener("click", (e) => this.layerMenu(layer, e));
       const grip = row.createSpan({ cls: "arvnfig-layers-grip", attr: { "aria-label": "Drag to a group" } });
       setIcon(grip, "grip-vertical");
       row.addEventListener("dragstart", (e) => {
@@ -231,6 +292,65 @@ export class LayersView extends ItemView {
     for (const g of cfg.groups) g.layers = g.layers.filter((l) => l !== layer);
     if (group !== null) cfg.groups.find((g) => g.name === group)?.layers.push(layer);
     this.save(cfg);
+  }
+
+  /** Rename, bold, italic, underline, reset color. */
+  private layerMenu(layer: string, e: MouseEvent): void {
+    const cfg = this.cfg();
+    const look = cfg.styles?.[layer] ?? {};
+    const menu = new Menu();
+    menu.addItem((i) => i.setTitle("Rename…").setIcon("pencil").onClick(() => { this.layerRenameTarget = layer; this.draw(); }));
+    menu.addSeparator();
+    const toggle = (title: string, icon: string, key: keyof LayerStyle) => menu.addItem((i) => i.setTitle(title).setIcon(icon).setChecked(!!look[key]).onClick(() => {
+      const c = this.cfg();
+      const styles = c.styles ?? {};
+      styles[layer] = { ...(styles[layer] ?? {}), [key]: !look[key] };
+      c.styles = styles;
+      this.save(c);
+    }));
+    toggle("Bold", "bold", "bold");
+    toggle("Italic", "italic", "italic");
+    toggle("Underline", "underline", "underline");
+    if (cfg.colors?.[layer]) {
+      menu.addSeparator();
+      menu.addItem((i) => i.setTitle("Reset color").setIcon("rotate-ccw").onClick(() => {
+        const c = this.cfg();
+        if (c.colors) delete c.colors[layer];
+        this.save(c);
+      }));
+    }
+    menu.showAtMouseEvent(e);
+  }
+
+  /** Rename a layer: every tag in the note, and its settings. Through the editor when it's open, so it can be undone. */
+  async renameLayer(from: string, to: string): Promise<void> {
+    const file = this.file;
+    if (!file) return;
+    if (/[\]\n]/.test(to)) { new Notice("A layer name can't have ] in it."); this.draw(); return; }
+    const pick = (tokens: readonly LayerToken[]) => tokens.filter((t) => t.name === from);
+    let cm: EditorView | null = null;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const v = leaf.view;
+      if (!cm && v instanceof MarkdownView && v.file === file) cm = (v.editor as unknown as { cm?: EditorView }).cm ?? null;
+    });
+    const view = cm as EditorView | null;
+    let count = 0;
+    if (view) {
+      const tokens = pick(view.state.field(layerState).tokens);
+      count = tokens.length;
+      if (count) view.dispatch({ changes: tokens.map((t) => ({ from: t.from + 3, to: t.to - 1, insert: to })), userEvent: "input.rename" });
+    } else {
+      await this.app.vault.process(file, (text) => {
+        const tokens = pick(scanText(text));
+        count = tokens.length;
+        let out = text;
+        for (const t of [...tokens].reverse()) out = out.slice(0, t.from + 3) + to + out.slice(t.to - 1);
+        return out;
+      });
+    }
+    this.save(renameInConfig(this.cfg(), from, to));
+    new Notice(`Renamed layer "${from}" to "${to}" (${count} tag${count === 1 ? "" : "s"}).`);
+    await this.refresh();
   }
 
   private renameGroup(from: string, to: string): void {
@@ -274,10 +394,14 @@ export class LayersView extends ItemView {
       const i = v.indexOf(":");
       return { kind: v.slice(0, i) as "layer" | "group", name: v.slice(i + 1) };
     };
+    // A rule made or changed runs at once if its "if" is already true.
+    const saveRule = (c: NoteLayers, rule: LayerRule | undefined) => {
+      if (this.file) this.store.setWithRule(this.file.path, c, rule, this.names);
+    };
     const update = (i: number, change: (r: LayerRule) => void) => {
       const c = this.cfg();
       change(c.rules[i]);
-      this.save(c);
+      saveRule(c, c.rules[i]);
     };
     cfg.rules.forEach((rule, i) => {
       const row = box.createDiv({ cls: "arvnfig-layers-rule" });
@@ -300,6 +424,11 @@ export class LayersView extends ItemView {
           x.addEventListener("click", () => update(i, (r) => { r.then.splice(j, 1); }));
         }
       });
+      const both = row.createEl("label", { cls: "arvnfig-layers-both", attr: { "aria-label": "Each action also runs the other way round: \"if A is shown, then hide B\" also hides A when B is shown. Use it to make layers exclusive." } });
+      const bothBox = both.createEl("input", { type: "checkbox" });
+      bothBox.checked = !!rule.both;
+      bothBox.addEventListener("change", () => update(i, (r) => { if (bothBox.checked) r.both = true; else delete r.both; }));
+      both.createSpan({ text: "and vice versa" });
       const more = row.createEl("button", { cls: "arvnfig-layers-link", text: "+ and…" });
       more.addEventListener("click", () => update(i, (r) => { r.then.push({ show: false, ...split(subjects[0].value) }); }));
     });
@@ -309,8 +438,20 @@ export class LayersView extends ItemView {
       const first = split(subjects[0].value);
       const second = split((subjects[1] ?? subjects[0]).value);
       c.rules.push({ when: { ...first, shown: true }, then: [{ show: false, ...second }] });
-      this.save(c);
+      saveRule(c, c.rules[c.rules.length - 1]);
     });
-    box.createDiv({ cls: "arvnfig-layers-hint", text: "A rule runs when its \"if\" becomes true: when you show or hide a layer or group, or another rule does. A group counts as shown when all of its layers are." });
+    box.createDiv({ cls: "arvnfig-layers-hint", text: "A rule runs when its \"if\" becomes true: when you show or hide a layer or group, or another rule does, and when you make or change the rule. A group counts as shown when all of its layers are." });
   }
+}
+
+/** A CSS color (a theme variable too) as #rrggbb, for the color picker. */
+function toHex(color: string, near: HTMLElement): string {
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+  const probe = near.createSpan();
+  probe.style.color = color;
+  const rgb = getComputedStyle(probe).color;
+  probe.remove();
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
+  if (!m) return "#888888";
+  return "#" + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("");
 }

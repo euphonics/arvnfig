@@ -4,7 +4,11 @@ Personal Obsidian plugin (id `arvnfig`). Feature reference lives in the
 Notes vault note `Tech/Obsidian/Arvnfig Plugin — Setup Documentation.md`;
 the wish list in `Arvnfig wishlist.md`.
 
-## Pipeline (same for all of the author's Obsidian plugins)
+## Pipeline
+
+Per feature, keep it lean (author's rule, 2026-12-06): develop, test what
+changed in Dev, install in Notes. Docs, the full suite, commits and pushes
+wait until the author asks for them (step 4), so tokens go into the features.
 
 1. **Develop** here, in `C:\Users\arunc\Code\arvnfig`.
 2. **Test in the Dev vault** (`C:\Users\arunc\Code\Obsidian Dev Vault\Dev`,
@@ -15,12 +19,12 @@ the wish list in `Arvnfig wishlist.md`.
    - **While working on a feature, run only its section:**
      `& test/run.ps1 -Only layers` (several: `-Only find,copy`). Sections:
      `strict`, `tabs`, `sync`, `push`, `panes`, `find`, `copy`, `alias`,
-     `layers`, `threads`, `mentions`, `projects`, `rename`, `settings`. One section takes about 15–50 seconds; all of them
+     `layers`, `threads`, `mentions`, `projects`, `rename`, `join`, `aliases`, `settings`. One section takes about 15–50 seconds; all of them
      about 3 minutes.
-   - **Run every section once** (`& test/run.ps1`) before step 3, and only
-     then.
+   - **Per feature, run only the sections and outside-Obsidian tests for
+     what changed.** The full suite runs only in step 4.
    - The tests outside Obsidian (`npm run test:clean`, `test:find`,
-     `test:layers`, `test:threads`, `test:mentions`, `test:regions`) take seconds: run the one for the code
+     `test:layers`, `test:threads`, `test:mentions`, `test:join`, `test:aliases`, `test:regions`) take seconds: run the one for the code
      you changed.
    - A new feature gets its own section: a block wrapped in
      `if (want("name")) { … }` in `test/obsidian-tests.js`, with its name
@@ -32,17 +36,24 @@ the wish list in `Arvnfig wishlist.md`.
      through `Dev/.test-lock`: it waits while another session's lock is under
      10 minutes old, writes its own, and removes it after. Probes run with
      `obsidian eval` directly should do the same.
-3. **When confident** (tests pass in Dev), do both, without asking:
-   `npm run install-notes` (copies the build into the Notes vault, where the
-   author verifies it) and commit + push to GitHub.
-4. **Release only on the author's explicit approval:**
+3. **When those tests pass,** run `npm run install-notes` without asking
+   (it copies the build into the Notes vault, where the author tries it),
+   then stop and report briefly: what changed, how to try it, what wasn't
+   tested. Don't commit or push, and don't update the setup doc, the wish
+   list or the vault changelog.
+4. **Only when the author asks** ("full suite", "update docs", "wrap up"):
+   run every section once (`& test/run.ps1`), update the setup doc (with its
+   diagrams and history), mark wish list items done, add a vault changelog
+   entry, and commit + push to GitHub. The uncommitted changes (`git status`,
+   `git diff`) are the record of what this step has to catch up on.
+5. **Release only on the author's explicit approval:**
    `npm run release -- x.y.z`. Releases are for other people who install
    with BRAT; the version goes up only here. One release per verified batch,
    never one per push. The Notes vault does not get Arvnfig through BRAT.
 
 ## Checks
 
-- `npx tsc --noEmit -p .` before committing.
+- `npx tsc --noEmit -p .` before every install.
 - The test suite uses `Strict Heading Test.md` in the Dev vault and restores
   its content (`strict-headings: true`, `## Test`) and all Arvnfig settings.
 - Editor commands only work in the focused window; the suite focuses the Dev

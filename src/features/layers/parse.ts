@@ -1,10 +1,10 @@
-// Layers: finding [l name]…[/l] in text. Pure (no Obsidian imports), so it can
+// Layers: finding [= name]…[/=] (or the older [l name]…[/l]) in text. Pure (no Obsidian imports), so it can
 // be tested on its own and used by the editor, reading view and copy.
 
 import { StateField, type EditorState, type Text } from "@codemirror/state";
 import { inCodeOrFrontmatter, noteEdit } from "../regions";
 
-/** An opening [l name] or a closing [/l] tag. `name` is "" for a closing tag. */
+/** An opening [= name] or a closing [/=] tag. `name` is "" for a closing tag. */
 export interface LayerToken { from: number; to: number; name: string }
 
 /** A layer: from its opening tag to its closing tag. */
@@ -28,7 +28,13 @@ export interface ParsedLayers {
   stray: readonly LayerToken[];
 }
 
-const TAG = /\[[lL] ([^\]\n]*[^\]\s][^\]\n]*)\]|\[\/[lL]\]/g;
+/**
+ * A layer tag: [= name] and [/=]. The older [l name] and [/l] still count, so
+ * notes written before the change keep working. Both have 3 characters before
+ * the name, so an opening tag's name runs from `from + 3` to `to - 1`.
+ */
+export const TAG_SOURCE = String.raw`\[(?:[lL]|=) ([^\]\n]*[^\]\s][^\]\n]*)\]|\[\/(?:[lL]|=)\]`;
+const TAG = new RegExp(TAG_SOURCE, "g");
 
 /** Where the `code` spans of a line are, so tags inside them don't count. */
 function codeSpans(line: string): [number, number][] {
