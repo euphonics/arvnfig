@@ -119,7 +119,12 @@ export function registerThreads(plugin: Plugin, settings: () => ThreadSettings, 
 
   const suggest = new ThreadSuggest(app, navigator, on);
   plugin.registerEditorSuggest(suggest);
-  app.workspace.onLayoutReady(() => putSuggestFirst(app, suggest));
+  app.workspace.onLayoutReady(() => {
+    putSuggestFirst(app, suggest);
+    // Read the vault's threads once, a few seconds after startup, so the first [& list is complete.
+    const timer = window.setTimeout(() => { if (on()) void navigator.index.warm(); }, 3000);
+    plugin.register(() => window.clearTimeout(timer));
+  });
 
   // "&&" starts a thread; "]" steps over a thread's own "]". Only the typed character and the two before it are looked at.
   plugin.registerEditorExtension(EditorView.inputHandler.of((view, from, to, text) => {

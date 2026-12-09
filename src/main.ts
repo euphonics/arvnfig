@@ -25,6 +25,7 @@ import { DEFAULT_FIND_OPTIONS, registerFindOptions } from "./features/findOption
 import { DEFAULT_LAYER_OPTIONS, registerLayers, type LayerData, type LayerOptions } from "./features/layers/index";
 import { DEFAULT_HEADING_ALIASES, registerHeadingAliases, type HeadingAliasSettings } from "./features/headingAliases";
 import { DEFAULT_THREADS, brassThreadSettings, registerThreads, type ThreadSettings } from "./features/threads/index";
+import { DEFAULT_LEFT_OFF, DEFAULT_LEFT_OFF_TEXT, brassLeftOffSettings, leftOffProblem, registerLeftOff, type LeftOffSettings } from "./features/leftOff/index";
 import type { FindOptions } from "./features/findText";
 
 /** Next mention is paused (user, 2026-12-07): threads do what it can't. Its code stays; true brings back its commands and settings. */
@@ -58,6 +59,8 @@ interface ArvnfigSettings {
   layerNotes: LayerData;
   /** Threads: [&name] ties places together across notes. */
   threads: ThreadSettings;
+  /** Where you left off: the marker and going to it. */
+  leftOff: LeftOffSettings;
   /** Project folders: scoped switcher and search, backgrounds. */
   projects: ProjectSettings;
   /** Add options to Obsidian's find bar. */
@@ -87,6 +90,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   headingAliases: DEFAULT_HEADING_ALIASES,
   layerNotes: {},
   threads: DEFAULT_THREADS,
+  leftOff: DEFAULT_LEFT_OFF,
   projects: DEFAULT_PROJECTS,
   findBarOptions: true,
   findInSelectionAuto: true,
@@ -103,6 +107,8 @@ export default class ArvnfigPlugin extends Plugin {
   projects: ProjectsApi | null = null;
   /** For the test suite. */
   threadsApi: unknown = null;
+  /** For the tests. */
+  leftOffApi = { fromBrass: (data: unknown) => brassLeftOffSettings(data) };
 
   async onload() {
     await this.loadSettings();
@@ -125,6 +131,8 @@ export default class ArvnfigPlugin extends Plugin {
     this.redrawThreads = threads.redraw;
     this.threadsApi = { ...threads, fromBrass: (data: unknown) => brassThreadSettings(data) };
     void this.threadsFromBrass();
+    registerLeftOff(this, () => this.settings.leftOff);
+    void this.leftOffFromBrass();
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -187,6 +195,21 @@ export default class ArvnfigPlugin extends Plugin {
     this.redrawThreads();
   }
 
+  /** Where you left off moved here from Brass (2026-12-09): once, bring over Brass's settings for it. */
+  private async leftOffFromBrass(): Promise<void> {
+    const l = this.settings.leftOff;
+    if (l.fromBrass) return;
+    try {
+      const path = `${this.app.vault.configDir}/plugins/brass/data.json`;
+      if (await this.app.vault.adapter.exists(path)) {
+        const found = brassLeftOffSettings(JSON.parse(await this.app.vault.adapter.read(path)));
+        if (found) Object.assign(l, found);
+      }
+    } catch { /* unreadable: keep Arvnfig's own */ }
+    l.fromBrass = true;
+    await this.saveSettings();
+  }
+
   async loadSettings() {
     const data = (await this.loadData()) ?? {};
     this.settings = {
@@ -198,6 +221,7 @@ export default class ArvnfigPlugin extends Plugin {
       copyRich: { ...DEFAULT_RICH, ...(data.copyRich ?? {}) },
       layerNotes: data.layerNotes ?? {},
       threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
+      leftOff: { ...DEFAULT_LEFT_OFF, ...(data.leftOff ?? {}) },
       joinLines: { ...DEFAULT_JOIN, ...(data.joinLines ?? {}) },
       mentionOptions: { ...DEFAULT_MENTIONS, ...(data.mentionOptions ?? {}) },
       layerOptions: { ...DEFAULT_LAYER_OPTIONS, ...(data.layerOptions ?? {}) },
@@ -221,6 +245,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Projects", desc: "Register project folders: the quick switcher and search start inside the current note's project, and each project can have a background image.", setting: "Projects", hotkeys: "project" },
   { name: "Join lines", desc: "Join the selected lines (or the paragraph) into one line: line breaks and blank lines become single spaces.", setting: "Join lines", hotkeys: "Arvnfig: Join" },
   { name: "Headings to aliases", desc: "A note's headings become its aliases; picking one in the [[ suggestions links the heading.", setting: "Headings to aliases", hotkeys: "aliases" },
+  { name: "Where you left off", desc: "Mark where you stopped with a dated marker line; opening the note goes back there.", setting: "Go to the marker when a note opens", hotkeys: "Anchor" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -252,6 +277,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
     containerEl.empty();
     const s = this.plugin.settings.lockedHeadings;
     const save = () => this.plugin.saveSettings();
+    const searchEl = containerEl.createDiv({ cls: "arvnfig-settings-search" });
     // Filled in once the sections below exist, so it can jump to them.
     const index = containerEl.createDiv({ cls: "arvnfig-feature-index" });
 
@@ -406,9 +432,66 @@ class ArvnfigSettingTab extends PluginSettingTab {
     this.joinSettings(containerEl, save);
     this.headingAliasSettings(containerEl, save);
     this.threadSettings(containerEl, save);
+    this.leftOffSettings(containerEl, save);
     this.projectSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
+    this.sortSections(index);
     this.featureIndex(index);
+    this.searchBox(searchEl, index);
+  }
+
+  /** What's typed in the search box; kept when the tab redraws. */
+  private query = "";
+
+  /** The sections below the feature index, each a heading and the rows up to the next one. */
+  private sections(index: HTMLElement): { name: string; els: HTMLElement[] }[] {
+    const sections: { name: string; els: HTMLElement[] }[] = [];
+    for (let el = index.nextElementSibling as HTMLElement | null; el; el = el.nextElementSibling as HTMLElement | null) {
+      if (el.hasClass("setting-item-heading")) sections.push({ name: el.querySelector(".setting-item-name")?.textContent ?? "", els: [el] });
+      else sections[sections.length - 1]?.els.push(el);
+    }
+    return sections;
+  }
+
+  /** Feature sections in alphabetical order. */
+  private sortSections(index: HTMLElement): void {
+    const sections = this.sections(index).sort((a, b) => a.name.localeCompare(b.name));
+    for (const s of sections) for (const el of s.els) this.containerEl.appendChild(el);
+  }
+
+  /** A search box at the top: only settings (and features) whose name or description has every typed word show. */
+  private searchBox(el: HTMLElement, index: HTMLElement): void {
+    const apply = () => {
+      const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = (target: HTMLElement) => {
+        const text = (target.textContent ?? "").toLowerCase();
+        return words.every((w) => text.includes(w));
+      };
+      const show = (target: HTMLElement, on: boolean) => { target.toggleClass("arvnfig-search-hidden", !on); target.style.display = on ? "" : "none"; };
+      // The index: its rows, and its heading only if a row shows.
+      const rows = Array.from(index.querySelectorAll<HTMLElement>(".arvnfig-feature"));
+      let anyRow = false;
+      for (const row of rows) { const on = hits(row); show(row, on); anyRow ||= on; }
+      const indexHeading = index.querySelector<HTMLElement>(".setting-item-heading");
+      if (indexHeading) show(indexHeading, words.length === 0 || anyRow);
+      let found = anyRow;
+      for (const section of this.sections(index)) {
+        const [heading, ...rest] = section.els;
+        // A section whose name matches shows whole; otherwise only its matching rows, under its heading.
+        const whole = words.length === 0 || hits(heading!);
+        let any = false;
+        for (const item of rest) { const on = whole || hits(item); show(item, on); any ||= on; }
+        show(heading!, whole || any);
+        found ||= whole || any;
+      }
+      show(empty, words.length > 0 && !found);
+    };
+    new Setting(el).addSearch((s) => {
+      s.setPlaceholder("Search Arvnfig settings").setValue(this.query).onChange((v) => { this.query = v; apply(); });
+      s.inputEl.addClass("arvnfig-settings-search-input");
+    }).settingEl.addClass("arvnfig-settings-search-row");
+    const empty = el.createEl("p", { cls: "setting-item-description arvnfig-search-hidden", text: "No settings match." });
+    apply();
   }
 
   private headingAliasSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
@@ -448,6 +531,35 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Take markers off joined lines")
       .setDesc("On: list bullets and numbers, checkboxes, > quote marks and # heading marks come off the lines joined onto the first, so they don't end up in the middle of the line. The first line keeps its own.")
       .addToggle((t) => t.setValue(j.stripMarkers).onChange(async (v) => { j.stripMarkers = v; await save(); }));
+  }
+
+  private leftOffSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const l = this.plugin.settings.leftOff;
+    new Setting(containerEl).setName("Where you left off").setHeading()
+      .setDesc("Anchor: Mark where you left off puts a marker line under the paragraph you're in, with the date and time; Anchor: Go to where you left off goes back to it. Each note has one.");
+    new Setting(containerEl)
+      .setName("Go to the marker when a note opens")
+      .setDesc("Opening a note that has a marker goes to it, with the cursor at the end of the text above it. A link, search result or anything else that opens the note at another place still goes there, and going back to a tab that's already open doesn't move the cursor.")
+      .addToggle((c) => c.setValue(l.jump).onChange(async (v) => { l.jump = v; await save(); }));
+    const text = new Setting(containerEl)
+      .setName("Marker text")
+      .setDesc("{{date}} and {{time}} become the date and time. To choose how they look, add a format: {{date:MMMM D, YYYY}} or {{time:HH:mm}} (the same formats as Obsidian's templates). In a Brass script, start with = (a synopsis) or // (a comment) to keep it off the printed page. Arvnfig finds a marker by this text, so if you change it, delete your old markers yourself.");
+    const problem = text.descEl.createDiv({ cls: "mod-warning" });
+    text.addText((c) => c.setPlaceholder(DEFAULT_LEFT_OFF_TEXT).setValue(l.text).onChange(async (v) => {
+      const why = leftOffProblem(v);
+      problem.setText(why ?? "");
+      if (why) return;
+      l.text = v.trim() || DEFAULT_LEFT_OFF_TEXT;
+      await save();
+    }));
+    new Setting(containerEl)
+      .setName("Link the date to its daily note")
+      .setDesc("The marker's date becomes a link to that day's daily note, named the way your Daily notes settings name them: [[2026-12-04|December 04, 2026]]. A {{date}} with its own format shows that format instead.")
+      .addToggle((c) => c.setValue(l.dailyLink).onChange(async (v) => { l.dailyLink = v; await save(); }));
+    new Setting(containerEl)
+      .setName("Ask before replacing the marker")
+      .setDesc("When the note already has a marker, Mark where you left off asks first: delete the old one and add the new one, keep both, or cancel. Off: the marker just moves.")
+      .addToggle((c) => c.setValue(l.ask).onChange(async (v) => { l.ask = v; await save(); }));
   }
 
   private threadSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
@@ -557,12 +669,13 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .find((item) => item.querySelector(".setting-item-name")?.textContent === name);
     new Setting(el).setName("Features").setHeading()
       .setDesc("What Arvnfig does. The arrow goes to a feature's settings; the keyboard opens Hotkeys for its commands.");
-    for (const f of FEATURES) {
+    for (const f of [...FEATURES].sort((a, b) => a.name.localeCompare(b.name))) {
       const row = new Setting(el).setName(f.name).setDesc(f.desc);
       row.settingEl.addClass("arvnfig-feature");
       const target = f.setting ? settingNamed(f.setting) : undefined;
       if (target) {
         row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Go to its settings").onClick(() => {
+          if (target.hasClass("arvnfig-search-hidden")) { this.query = ""; this.display(); settingNamed(f.setting!)?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
           target.scrollIntoView({ behavior: "smooth", block: "start" });
         }));
       }

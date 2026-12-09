@@ -2,7 +2,7 @@
 
 A personal Obsidian plugin (id `arvnfig`) that collects editor features one at a time: layers of text you can show and hide, threads that tie places together across notes, project folders, stricter headings, better find and replace, and a set of pane, tab and text commands.
 
-Settings → Arvnfig opens with a **Features** index: one line on what each feature does, a button to its settings and a button that opens Hotkeys for its commands. Every feature can be turned off on its own. No hotkeys are set by default.
+Settings → Arvnfig opens with a **Features** index: one line on what each feature does, a button to its settings and a button that opens Hotkeys for its commands. A search box at the top filters every setting by the words you type, and the features and their sections are in alphabetical order. Every feature can be turned off on its own. No hotkeys are set by default.
 
 ## Writing and structure
 
@@ -41,7 +41,7 @@ He hides the key under the mat. [&red herring]
   - Ctrl/Cmd+click: the thread in the **Threads** panel.
   - **Follow link** (Alt+Enter) on a thread goes to the next place.
 - **Names** match without regard to case or extra spaces. `[&name|text]` shows the text in place of the name, with italic and bold, and `[&name|]` shows the 🧵 alone.
-- **Typing help:** `[&` lists the threads you've used, most used first. `&&` starts a new thread anywhere.
+- **Typing help:** `[&` lists the threads you've used, most used first. Type the start of words in the name, in order, skipping any: `gen run` finds "gen is a runner". `&&` starts a new thread anywhere.
 - **Threads panel:** every thread within reach with its notes and lines, and a delete-everywhere button that asks you to type YES.
 - **Commands:** Next in thread, Previous in thread, and Next in thread, in other notes.
 - **Reach:** the whole vault, the current project, or nearby notes (linked notes and the folder).
@@ -73,6 +73,13 @@ Register the folders you work in as projects. A note is in a project when it's i
 - **Quick switcher** opens with the project's path typed in, so it lists the project's notes.
 - **Search in all files** opens with `path:"…"` for the project.
 - **Backgrounds:** each project can have a faint background image behind its panes. When every pane in a window shows the same project, one image spans the window.
+
+### Where you left off
+
+**Anchor: Mark where you left off** puts a marker, `= ⚓ left off here on 2026-12-09 8:37 am`, under the paragraph you're in, or moves the one already there. Opening the note later goes to it, unless a link, search result or your own scrolling already chose a place. **Anchor: Go to where you left off** goes there any time. Works in every note.
+
+- **Settings:** the marker's text, with `{{date}}` and `{{time}}` and their formats; whether opening a note goes to the marker; linking the date to its daily note; asking before replacing a marker (Delete old, add new / Keep both / Cancel).
+- **With Brass:** moved here from Brass (Apache 2.0, see `NOTICE`). The first time Arvnfig loads, it copies Brass's left-off settings. Markers are found by their text, so old ones keep working.
 
 ## Editing commands
 
@@ -159,3 +166,4 @@ Most tests run inside Obsidian: see `test/obsidian-tests.js` (run with `test/run
 - Mentions: `npm run test:mentions`
 - Heading aliases: `npm run test:aliases`
 - Join lines: `npm run test:join`
+- Where you left off: `npm run test:leftoff`

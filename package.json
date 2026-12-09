@@ -16,7 +16,8 @@
     "test:mentions": "esbuild src/features/mentionsText.ts --bundle --format=esm --outfile=.test-build/mentions.js --log-level=warning && node test/mentions.mjs",
     "test:aliases": "esbuild src/features/headingAliasesText.ts --format=esm --outfile=.test-build/aliases.js --log-level=warning && node test/heading-aliases.mjs",
     "test:join": "esbuild src/features/joinText.ts --format=esm --outfile=.test-build/join.js --log-level=warning && node test/join-lines.mjs",
-    "test:layer-store": "esbuild src/features/layers/store.ts --format=esm --outfile=.test-build/layer-store.js --log-level=warning && node test/layer-store.mjs"
+    "test:layer-store": "esbuild src/features/layers/store.ts --format=esm --outfile=.test-build/layer-store.js --log-level=warning && node test/layer-store.mjs",
+    "test:leftoff": "esbuild test/leftOff.test.ts --bundle --platform=node --format=esm --outfile=.test-build/leftOff.mjs --log-level=warning && node .test-build/leftOff.mjs"
   },
   "devDependencies": {
     "@codemirror/language": "^6.10.0",

@@ -1,7 +1,8 @@
 Arvnfig
 Copyright 2026 arvn
 
-The threads feature (src/features/threads/) is derived from Brass
+The threads feature (src/features/threads/) and the left-off marker
+(src/features/leftOff/) are derived from Brass
 (https://github.com/euphonics/brass), which is derived from First Draft
 (https://github.com/grobmeier/firstdraft).
 

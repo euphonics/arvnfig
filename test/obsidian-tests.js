@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "aliases", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "leftoff", "aliases", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -1855,6 +1855,13 @@
       cm.dispatch({ selection: { anchor: 8 } });
       await wait(200);
       ok(widgets().length === 2 && source() === "[&red herring]", `threads: the cursor in one shows its source: ${widgets().length} ${JSON.stringify(source())}`);
+      // Like links: when the editor loses the focus, the thread goes back to its name and 🧵.
+      cm.contentDOM.blur();
+      await wait(200);
+      ok(widgets().length === 3 && source() === "", `threads: drawn again when the editor loses focus: ${widgets().length} ${JSON.stringify(source())}`);
+      cm.focus();
+      await wait(200);
+      ok(source() === "[&red herring]", `threads: its source shows again with the focus back: ${JSON.stringify(source())}`);
       cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
       await wait(200);
 
@@ -1882,6 +1889,22 @@
       await wait(300);
       cm.dispatch({ selection: { anchor: cm.state.doc.line(3).from } });
 
+      // Before the other notes are read, the [& list doesn't wait: it lists this note's threads at once.
+      {
+        api.navigator.index.forget(otherPath);
+        ok(!api.navigator.index.ready(leaf.view.file), "threads: the index knows a note is unread");
+        const at = cm.state.doc.length;
+        cm.dispatch({ changes: { from: at, insert: "\n[&so" }, selection: { anchor: at + 5 } });
+        await wait(100);
+        const e0 = leaf.view.editor;
+        const t0 = api.suggest.onTrigger(e0.getCursor(), e0);
+        const started = performance.now();
+        const l0 = t0 ? await api.suggest.getSuggestions({ ...t0, editor: e0, file: leaf.view.file }) : [];
+        ok(JSON.stringify(l0.map((x) => x.name)) === JSON.stringify(["solo"]) && performance.now() - started < 50, `threads: [& list before reading the vault: ${JSON.stringify(l0)} in ${Math.round(performance.now() - started)} ms`);
+        await api.navigator.index.warm();
+        ok(api.navigator.index.ready(leaf.view.file), "threads: reading in the background finishes");
+        cm.dispatch({ changes: { from: at, to: cm.state.doc.length } });
+      }
       // The [& list: names used, most used first; the one being typed left out.
       const names = await api.navigator.index.names(leaf.view.file, doc());
       ok(JSON.stringify(names) === JSON.stringify([{ name: "red herring", count: 3 }, { name: "solo", count: 1 }]), `threads: names across the vault: ${JSON.stringify(names)}`);
@@ -2287,6 +2310,71 @@
   }
 
   // Headings to aliases, and picking one links the heading.
+  if (want("leftoff")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    const savedLeftOff = { ...plugin().settings.leftOff };
+    const markPath = "Left Off Test.md";
+    let markFile = null;
+    const offPath = "Left Off Test Off.md";
+    let offFile = null;
+    try {
+      Object.assign(plugin().settings.leftOff, { jump: true, text: "= ⚓ left off here on {{date}} {{time}}", dailyLink: false, ask: false });
+      for (let i = 0; i < 30 && !savedLeftOff.fromBrass && !plugin().settings.leftOff.fromBrass; i++) await wait(100);
+      ok(plugin().settings.leftOff.fromBrass === true, "left off: Brass's settings were looked for once");
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      const body = "First paragraph\nstill first.\n\nSecond paragraph.";
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: body } });
+      await wait(150);
+      cm.dispatch({ selection: { anchor: 3 } });
+      app.commands.executeCommandById("arvnfig:mark-left-off");
+      await wait(200);
+      const lines = doc().split("\n");
+      ok(/^= ⚓ left off here on \d{4}-\d{2}-\d{2} \d+:\d{2} [ap]m$/.test(lines[3] ?? "") && lines[2] === "" && lines[4] === "", `left off: the marker goes under the paragraph, with blank lines: ${JSON.stringify(doc())}`);
+      ok(cm.state.selection.main.head === 3, `left off: the cursor stays in its text: ${cm.state.selection.main.head}`);
+      // Marking again moves it.
+      cm.dispatch({ selection: { anchor: doc().length } });
+      app.commands.executeCommandById("arvnfig:mark-left-off");
+      await wait(200);
+      ok((doc().match(/⚓/g) ?? []).length === 1 && /Second paragraph\.\n\n= ⚓/.test(doc()), `left off: marking again moves the marker: ${JSON.stringify(doc())}`);
+      // Go to it.
+      cm.dispatch({ selection: { anchor: 0 } });
+      app.commands.executeCommandById("arvnfig:go-to-left-off");
+      await wait(200);
+      ok(cm.state.selection.main.head === doc().indexOf("Second paragraph.") + "Second paragraph.".length, `left off: go to it puts the cursor at the end of the text above: ${cm.state.selection.main.head}`);
+      // Opening a note with a marker goes to it.
+      markFile = app.vault.getAbstractFileByPath(markPath) ?? await app.vault.create(markPath, "");
+      await app.vault.modify(markFile, "Top\n\n" + "Filler line.\n\n".repeat(60) + "Where I was.\n\n= ⚓ left off here on 2026-12-01 9:05 pm\n\nAfter.");
+      const other = app.workspace.getLeaf("tab");
+      await other.openFile(markFile);
+      const ocm = other.view.editor.cm;
+      const want = ocm.state.doc.toString().indexOf("Where I was.") + "Where I was.".length;
+      for (let i = 0; i < 25 && ocm.state.selection.main.head !== want; i++) await wait(100);
+      ok(ocm.state.selection.main.head === want, `left off: opening the note goes to the marker: ${ocm.state.selection.main.head} vs ${want}`);
+      other.detach();
+      // Off: opening doesn't move (another note, so nothing remembers where the first one was).
+      plugin().settings.leftOff.jump = false;
+      offFile = app.vault.getAbstractFileByPath(offPath) ?? await app.vault.create(offPath, "");
+      await app.vault.modify(offFile, "Top\n\n" + "Filler line.\n\n".repeat(60) + "Where I was.\n\n= ⚓ left off here on 2026-12-01 9:05 pm\n\nAfter.");
+      const other2 = app.workspace.getLeaf("tab");
+      await other2.openFile(offFile);
+      await wait(900);
+      ok(other2.view.editor.cm.state.selection.main.head < 10, `left off: setting off, the note opens at the top: ${other2.view.editor.cm.state.selection.main.head}`);
+      other2.detach();
+      // Brass's settings, read from its data.json.
+      ok(JSON.stringify(plugin().leftOffApi?.fromBrass({ leftOffText: "// stopped {{date}}", leftOffJump: false, leftOffAsk: true })) === JSON.stringify({ text: "// stopped {{date}}", jump: false, ask: true }), "left off: Brass's settings are read");
+    } catch (e) {
+      ok(false, `left off: ERROR ${e.message}`);
+    } finally {
+      Object.assign(plugin().settings.leftOff, savedLeftOff);
+      if (markFile) await app.vault.delete(markFile);
+      if (offFile) await app.vault.delete(offFile);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
   if (want("aliases")) {
     const plugin = () => app.plugins.plugins.arvnfig;
     const p = "Arvnfig Alias Test.md";
@@ -2353,11 +2441,33 @@
     await wait(800);
     try {
       const tab = app.setting.activeTab;
-      const first = tab.containerEl.querySelector(".setting-item");
+      const first = tab.containerEl.querySelector(".setting-item:not(.arvnfig-settings-search-row)");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 15, `settings index: at the top, 15 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 16, `settings index: at the top, 16 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
+      // Alphabetical: the index, and the sections below it.
+      const sorted = (list) => list.every((x, i) => i === 0 || list[i - 1].localeCompare(x) <= 0);
+      ok(sorted(names), `settings index: alphabetical: ${names.join(" | ")}`);
+      const headings = [...tab.containerEl.querySelectorAll(".setting-item-heading .setting-item-name")].map((e) => e.textContent).filter((t) => t !== "Features");
+      ok(sorted(headings) && headings.length >= 10, `settings sections: alphabetical: ${headings.join(" | ")}`);
+      // The search box: words match name or description; headings show for matching rows.
+      {
+        const input = tab.containerEl.querySelector(".arvnfig-settings-search-input");
+        const visible = () => [...tab.containerEl.querySelectorAll(".setting-item-name")].filter((e) => e.offsetParent !== null).map((e) => e.textContent).filter(Boolean);
+        const type = async (v) => { input.value = v; input.dispatchEvent(new Event("input")); await wait(100); };
+        ok(document.activeElement !== null && input && tab.containerEl.querySelector(".arvnfig-settings-search-row") === tab.containerEl.querySelector(".setting-item"), "settings search: box at the top");
+        await type("thread color");
+        let v = visible();
+        ok(v.includes("Thread color") && v.includes("Threads") && !v.includes("Enable strict headings"), `settings search: "thread color": ${v.join(" | ")}`);
+        await type("strict");
+        v = visible();
+        ok(v.includes("Enable strict headings") && v.includes("Strict headings") && !v.includes("Thread color"), `settings search: a section's name shows it whole: ${v.length}`);
+        await type("zzqx");
+        ok(visible().length === 0 && [...tab.containerEl.querySelectorAll("p")].some((e) => e.offsetParent !== null && e.textContent === "No settings match."), "settings search: no match says so");
+        await type("");
+        ok(visible().includes("Thread color") && visible().includes("Enable strict headings"), "settings search: empty shows everything");
+      }
       // Every arrow goes to a setting further down.
       const jumps = rows.map((r) => r.querySelector('[aria-label="Go to its settings"]')).filter(Boolean);
       const scroller = tab.containerEl.closest(".vertical-tab-content") ?? tab.containerEl;
@@ -2368,7 +2478,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 12 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 13 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -2384,7 +2494,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 11 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 12 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

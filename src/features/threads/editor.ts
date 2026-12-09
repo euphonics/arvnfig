@@ -136,7 +136,8 @@ export function threadsEditor(open: OpenThread, options: () => ThreadOptions): E
     const builder = new RangeSetBuilder<Decoration>();
     const { enabled, display, hiddenIn } = options();
     if (!enabled || hiddenIn?.(view.state)) return builder.finish();
-    const ranges = view.state.selection.ranges;
+    // Like links: the source shows only while this editor has the focus.
+    const ranges = view.hasFocus ? view.state.selection.ranges : [];
     let last = -1;
     for (const mark of visibleThreads(view)) {
       if (mark.from < last) continue;
@@ -167,7 +168,7 @@ export function threadsEditor(open: OpenThread, options: () => ThreadOptions): E
     update(update: ViewUpdate): void {
       // Moving the cursor only matters when a thread is on screen.
       const shown = optionsKey(update.state);
-      if (update.docChanged || update.viewportChanged || shown !== this.shown || (update.selectionSet && this.decorations.size > 0)
+      if (update.docChanged || update.viewportChanged || shown !== this.shown || ((update.selectionSet || update.focusChanged) && this.decorations.size > 0)
         || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.shown = shown;
         this.decorations = build(update.view);

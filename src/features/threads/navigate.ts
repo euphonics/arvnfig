@@ -86,22 +86,68 @@ export function onlyPlaceNotice(name: string, across: boolean): string {
 /** The threads in each reachable note, read when asked and kept until the note changes. */
 export class ThreadIndex {
   private cache = new Map<string, { mtime: number; marks: ThreadMark[]; text: string }>();
+  /** Reads under way, so asking twice for a note reads it once. */
+  private pending = new Map<string, Promise<{ marks: ThreadMark[]; text: string }>>();
+  private warming: Promise<void> | null = null;
 
   constructor(private readonly app: App, private readonly reach: () => ThreadReach, private readonly projectFolder: (path: string) => string | null = () => null) {}
 
-  private async read(file: TFile): Promise<{ marks: ThreadMark[]; text: string }> {
+  private fresh(file: TFile): { marks: ThreadMark[]; text: string } | null {
     const cached = this.cache.get(file.path);
-    if (cached && cached.mtime === file.stat.mtime) return cached;
-    const text = await this.app.vault.cachedRead(file);
-    const marks = findNoteThreads(text);
-    // Only notes with threads keep their text (the panel shows their lines).
-    const entry = { mtime: file.stat.mtime, marks, text: marks.length > 0 ? text : "" };
-    this.cache.set(file.path, entry);
-    return entry;
+    return cached && cached.mtime === file.stat.mtime ? cached : null;
+  }
+
+  private read(file: TFile): Promise<{ marks: ThreadMark[]; text: string }> {
+    const cached = this.fresh(file);
+    if (cached) return Promise.resolve(cached);
+    const running = this.pending.get(file.path);
+    if (running) return running;
+    const mtime = file.stat.mtime;
+    const job = this.app.vault.cachedRead(file).then((text) => {
+      const marks = findNoteThreads(text);
+      // Only notes with threads keep their text (the panel shows their lines).
+      const entry = { mtime, marks, text: marks.length > 0 ? text : "" };
+      this.cache.set(file.path, entry);
+      return entry;
+    }).finally(() => this.pending.delete(file.path));
+    this.pending.set(file.path, job);
+    return job;
   }
 
   forget(path: string): void {
     this.cache.delete(path);
+  }
+
+  /**
+   * Read every note in the background, a few at a time with pauses, so the
+   * first [& list, Alt+click or panel doesn't wait for the whole vault.
+   */
+  warm(): Promise<void> {
+    if (this.warming) return this.warming;
+    this.warming = (async () => {
+      const files = this.app.vault.getMarkdownFiles();
+      for (let i = 0; i < files.length; i += 40) {
+        await Promise.all(files.slice(i, i + 40).map((f) => this.read(f).catch(() => null)));
+        await new Promise((r) => window.setTimeout(r, 5));
+      }
+    })().finally(() => { this.warming = null; });
+    return this.warming;
+  }
+
+  /** True when every note `file` can reach has been read and is unchanged. */
+  ready(file: TFile): boolean {
+    return threadScope(this.app, file, this.reach(), this.projectFolder).every((f) => f.path === file.path || this.fresh(f) !== null);
+  }
+
+  /** Thread names from the notes already read, plus `liveText` for `file`: never waits. */
+  namesNow(file: TFile, liveText: string): { name: string; count: number }[] {
+    const places = new Map<string, ThreadMark[]>([[file.path, findNoteThreads(liveText)]]);
+    for (const f of threadScope(this.app, file, this.reach(), this.projectFolder)) {
+      if (f.path === file.path) continue;
+      const cached = this.fresh(f);
+      if (cached && cached.marks.length > 0) places.set(f.path, cached.marks);
+    }
+    return countNames(places);
   }
 
   /** The places in each note `file` can reach, using `liveText` (its unsaved text) for `file` itself. */
@@ -126,16 +172,20 @@ export class ThreadIndex {
   /** Every thread name `file` can reach, with how often it's used. */
   async names(file: TFile, liveText: string): Promise<{ name: string; count: number }[]> {
     const { places } = await this.places(file, liveText);
-    const counts = new Map<string, { name: string; count: number }>();
-    for (const marks of places.values()) {
-      for (const mark of marks) {
-        const entry = counts.get(mark.key);
-        if (entry) entry.count += 1;
-        else counts.set(mark.key, { name: mark.name, count: 1 });
-      }
-    }
-    return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return countNames(places);
   }
+}
+
+function countNames(places: Map<string, ThreadMark[]>): { name: string; count: number }[] {
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const marks of places.values()) {
+    for (const mark of marks) {
+      const entry = counts.get(mark.key);
+      if (entry) entry.count += 1;
+      else counts.set(mark.key, { name: mark.name, count: 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 export class ThreadNavigator {
@@ -269,8 +319,23 @@ export class ThreadSuggest extends EditorSuggest<{ name: string; count: number }
     const from = editor.posToOffset(start) - 2;
     let to = editor.posToOffset(end);
     if (text.charAt(to) === "]") to += 1;
-    const names = await this.navigator.index.names(context.file, text.slice(0, Math.max(0, from)) + text.slice(to));
+    const live = text.slice(0, Math.max(0, from)) + text.slice(to);
+    const index = this.navigator.index;
+    // Before every note has been read, list what's known now rather than
+    // wait for the vault; the full list comes once reading is done.
+    if (!index.ready(context.file)) {
+      void index.warm().then(() => this.refresh());
+      return filterThreadNames(index.namesNow(context.file, live), context.query).slice(0, 20);
+    }
+    const names = await index.names(context.file, live);
     return filterThreadNames(names, context.query).slice(0, 20);
+  }
+
+  /** Ask again with the same text, if the list is still open (Obsidian's internal trigger). */
+  private refresh(): void {
+    const context = this.context;
+    if (!context?.file) return;
+    (this as unknown as { trigger?: (editor: Editor, file: TFile, force: boolean) => void }).trigger?.(context.editor, context.file, true);
   }
 
   renderSuggestion(value: { name: string; count: number }, el: HTMLElement): void {
