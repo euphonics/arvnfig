@@ -42,6 +42,37 @@ export function threadKey(name: string): string {
   return name.trim().replace(/\s+/gu, " ").toLocaleLowerCase();
 }
 
+/**
+ * Whether `query` picks out the thread `name`: every word of the query starts
+ * a word of the name, in order, and name words may be skipped ("gen run"
+ * matches "gen is a runner"). Case and extra spaces don't count; an empty
+ * query matches everything.
+ */
+export function threadNameMatches(name: string, query: string): boolean {
+  const want = threadKey(query);
+  if (want === "") return true;
+  const words = threadKey(name).split(" ");
+  let at = 0;
+  for (const part of want.split(" ")) {
+    while (at < words.length && !words[at].startsWith(part)) at++;
+    if (at === words.length) return false;
+    at++;
+  }
+  return true;
+}
+
+/**
+ * The thread names `query` matches (see threadNameMatches), names that start
+ * with the query first; otherwise the order of `entries` (most used first) is kept.
+ */
+export function filterThreadNames<T extends { name: string }>(entries: readonly T[], query: string): T[] {
+  const want = threadKey(query);
+  const found = entries.filter((e) => threadNameMatches(e.name, want));
+  if (want === "") return found;
+  const starts = (e: T): number => (threadKey(e.name).startsWith(want) ? 0 : 1);
+  return found.map((e, i) => ({ e, i, s: starts(e) })).sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.e);
+}
+
 /** Every `[&name]` in `text`, in order. Empty names don't count. Code is not skipped. */
 export function findThreads(text: string): ThreadMark[] {
   const marks: ThreadMark[] = [];

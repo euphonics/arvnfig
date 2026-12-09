@@ -35,7 +35,7 @@ import {
   type EditorSuggestTriggerInfo,
 } from "obsidian";
 import { EditorView } from "@codemirror/view";
-import { findNoteThreads, findThreads, orderedPlaces, stepPlace, type ThreadMark } from "./parse";
+import { filterThreadNames, findNoteThreads, findThreads, orderedPlaces, stepPlace, type ThreadMark } from "./parse";
 import { threadElement, type ThreadDisplay } from "./editor";
 
 /** How far Alt+click, the panel and the [& list reach. */
@@ -247,7 +247,7 @@ export class ThreadNavigator {
   }
 }
 
-/** Typing `[&` lists the thread names already used, most used first. */
+/** Typing `[&` lists the thread names already used, most used first; typing more narrows it by word starts (see filterThreadNames). */
 export class ThreadSuggest extends EditorSuggest<{ name: string; count: number }> {
   constructor(app: App, private readonly navigator: ThreadNavigator, private readonly enabled: () => boolean) {
     super(app);
@@ -263,7 +263,6 @@ export class ThreadSuggest extends EditorSuggest<{ name: string; count: number }
 
   async getSuggestions(context: EditorSuggestContext): Promise<{ name: string; count: number }[]> {
     if (!context.file) return [];
-    const query = context.query.trim().toLocaleLowerCase();
     // Leave out the thread being typed, so "[&f" doesn't list "f" itself.
     const { editor, start, end } = context;
     const text = editor.getValue();
@@ -271,7 +270,7 @@ export class ThreadSuggest extends EditorSuggest<{ name: string; count: number }
     let to = editor.posToOffset(end);
     if (text.charAt(to) === "]") to += 1;
     const names = await this.navigator.index.names(context.file, text.slice(0, Math.max(0, from)) + text.slice(to));
-    return names.filter((e) => e.name.toLocaleLowerCase().includes(query)).slice(0, 20);
+    return filterThreadNames(names, context.query).slice(0, 20);
   }
 
   renderSuggestion(value: { name: string; count: number }, el: HTMLElement): void {

@@ -1896,6 +1896,16 @@
       api.suggest.selectSuggestion(list[0]);
       ok(doc().endsWith("\n[&red herring]"), `threads: picking a suggestion completes it: ${JSON.stringify(doc().slice(-20))}`);
       cm.dispatch({ changes: { from: doc().lastIndexOf("\n[&red herring]"), to: cm.state.doc.length } });
+      // Word starts, in order, inside a tag that's already closed: "[&r her|]".
+      {
+        const at = cm.state.doc.length;
+        cm.dispatch({ changes: { from: at, insert: "\n[&r her]" }, selection: { anchor: at + 8 } });
+        await wait(100);
+        const t2 = api.suggest.onTrigger(ed.getCursor(), ed);
+        const l2 = t2 ? await api.suggest.getSuggestions({ ...t2, editor: ed, file: leaf.view.file }) : [];
+        ok(t2?.query === "r her" && JSON.stringify(l2.map((x) => x.name)) === JSON.stringify(["red herring"]), `threads: [& suggestions match word starts inside a tag: ${JSON.stringify(t2?.query)} ${JSON.stringify(l2)}`);
+        cm.dispatch({ changes: { from: at, to: cm.state.doc.length } });
+      }
 
       // Close the other note, so deleting changes it on disk.
       for (const l of app.workspace.getLeavesOfType("markdown")) if (l.view.file?.path === otherPath) l.detach();
@@ -1971,6 +1981,19 @@
           if (!handled) cm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
         };
         const lastLine = () => cm.state.doc.line(cm.state.doc.lines).text;
+        // "&&" opens the same list, and "gen run" finds "gen is a runner".
+        {
+          const s0 = cm.state.doc.length;
+          const add = "\nG [&gen is a runner] [&general]\nRun ";
+          cm.dispatch({ changes: { from: s0, insert: add }, selection: { anchor: s0 + add.length } });
+          typeKey("&"); typeKey("&");
+          for (const ch of "gen run") typeKey(ch);
+          const ed2 = leaf.view.editor;
+          const t3 = api.suggest.onTrigger(ed2.getCursor(), ed2);
+          const l3 = t3 ? await api.suggest.getSuggestions({ ...t3, editor: ed2, file: leaf.view.file }) : [];
+          ok(lastLine() === "Run [&gen run]" && JSON.stringify(l3.map((x) => x.name)) === JSON.stringify(["gen is a runner"]), `threads: && then "gen run" suggests "gen is a runner": ${JSON.stringify(lastLine())} ${JSON.stringify(l3)}`);
+          cm.dispatch({ changes: { from: s0, to: cm.state.doc.length } });
+        }
         const start = cm.state.doc.length;
         cm.dispatch({ changes: { from: start, insert: "\nAmp " }, selection: { anchor: start + 5 } });
         typeKey("&"); typeKey("&");

@@ -1,5 +1,5 @@
 // Tests for src/features/threads/parse.ts. Run with: npm run test:threads
-import { findThreads, findNoteThreads, threadKey, stripThreads, orderedPlaces, stepPlace, removeThread, codeRanges, emphasisRuns } from "../.test-build/threads.js";
+import { findThreads, findNoteThreads, threadKey, stripThreads, orderedPlaces, stepPlace, removeThread, codeRanges, emphasisRuns, threadNameMatches, filterThreadNames } from "../.test-build/threads.js";
 
 let failed = 0;
 let passed = 0;
@@ -66,6 +66,28 @@ eq("emphasis: underscore italic", runs("_old_ gun"), "I:old|: gun");
 eq("emphasis: bold", runs("**big** gun"), "B:big|: gun");
 eq("emphasis: both", runs("***big***"), "BI:big");
 eq("emphasis: unpaired mark stays", runs("2 * 3"), ":2 * 3");
+
+// Suggestion matching: query words start name words, in order, skipping allowed
+eq("gen run matches", threadNameMatches("gen is a runner", "gen run"), true);
+eq("case and extra spaces", threadNameMatches("Gen is a Runner", "  GEN   run "), true);
+eq("skips several words", threadNameMatches("gen is a runner", "gen a"), true);
+eq("one word anywhere", threadNameMatches("gen is a runner", "run"), true);
+eq("empty query", threadNameMatches("gen is a runner", ""), true);
+eq("out of order", threadNameMatches("gen is a runner", "run gen"), false);
+eq("mid-word fragment", threadNameMatches("gen is a runner", "unner"), false);
+eq("mid-word fragment second word", threadNameMatches("gen is a runner", "gen unn"), false);
+eq("word used once", threadNameMatches("gen is a runner", "gen gen"), false);
+eq("query longer than word", threadNameMatches("gen is a runner", "genie"), false);
+const pool = [
+  { name: "red herring", count: 9 },
+  { name: "the gen run", count: 5 },
+  { name: "gen is a runner", count: 3 },
+  { name: "general", count: 1 },
+];
+eq("ranking: starts first, then most used", filterThreadNames(pool, "gen").map((e) => e.name), ["gen is a runner", "general", "the gen run"]);
+eq("ranking: gen run", filterThreadNames(pool, "gen run").map((e) => e.name), ["the gen run", "gen is a runner"]);
+eq("empty query lists all, most used first", filterThreadNames(pool, " ").map((e) => e.name), ["red herring", "the gen run", "gen is a runner", "general"]);
+eq("no match", filterThreadNames(pool, "xyz"), []);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
