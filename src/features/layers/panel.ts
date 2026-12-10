@@ -4,6 +4,7 @@
 import { ItemView, MarkdownView, Menu, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { layerNames, layerState, parseText, scanText, type LayerToken } from "./parse";
+import { insertLayerTags } from "./insert";
 import { folderKeys, folderLabel, layerColors, renameInConfig, type LayerRule, type LayerStore, type LayerStyle, type NoteLayers } from "./store";
 
 export const LAYERS_VIEW = "arvnfig-layers";
@@ -45,6 +46,10 @@ export const PANEL_CSS = `
 .arvnfig-layers-scope { display: flex; align-items: center; gap: 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); margin-bottom: 8px; }
 .arvnfig-layers-scope .dropdown { font-size: var(--font-ui-smaller); height: auto; padding: 1px 22px 1px 6px; }
 .arvnfig-layers-both { display: flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 2px 0 0 12px; cursor: pointer; }
+.arvnfig-layers-fold { display: flex; padding: 0; color: var(--text-muted); }
+.arvnfig-layers-fold .svg-icon { width: 14px; height: 14px; }
+.arvnfig-layers-count { color: var(--text-faint); font-weight: normal; font-size: var(--font-ui-smaller); }
+.arvnfig-layers-group.is-collapsed .arvnfig-layers-group-head { border-bottom: none; padding-bottom: 0; margin-bottom: 0; }
 .arvnfig-layers-link { font-size: var(--font-ui-smaller); padding: 0 6px; height: auto; background: none; box-shadow: none; color: var(--text-accent); }
 `;
 const DRAG_TYPE = "text/arvnfig-layer";
@@ -126,19 +131,28 @@ export class LayersView extends ItemView {
     const header = el.createDiv({ cls: "arvnfig-layers-header" });
     header.createDiv({ cls: "arvnfig-layers-title", text: this.file.basename });
     this.drawScope(el);
-    if (this.names.length === 0) {
-      el.createDiv({ cls: "arvnfig-layers-empty", text: "No layers in this note. Wrap text in [= name] and [/=] to make one." });
-      return;
-    }
     const buttons = header.createDiv({ cls: "arvnfig-layers-buttons" });
-    const button = (text: string, icon: string, run: () => void) => {
-      const b = buttons.createEl("button", { cls: "arvnfig-layers-button", attr: { "aria-label": text } });
+    const button = (text: string, icon: string, run: () => void, tip = text) => {
+      const b = buttons.createEl("button", { cls: "arvnfig-layers-button", attr: { "aria-label": tip } });
       setIcon(b.createSpan(), icon);
       b.createSpan({ text });
       b.addEventListener("click", run);
     };
+    button("New layer", "plus", () => this.insertLayer(), "Insert [= ] and [/=] at the cursor (around the selection), ready for the name");
+    if (this.names.length === 0) {
+      el.createDiv({ cls: "arvnfig-layers-empty", text: "No layers in this note. Wrap text in [= name] and [/=] to make one." });
+      return;
+    }
     button("Show all", "eye", () => this.setShown(this.names, true));
     button("Hide all", "eye-off", () => this.setShown(this.names, false));
+    if (cfg.groups.length > 0) {
+      const open = cfg.groups.some((g) => !g.collapsed);
+      button(open ? "Collapse groups" : "Expand groups", open ? "chevrons-down-up" : "chevrons-up-down", () => {
+        const c = this.cfg();
+        for (const g of c.groups) g.collapsed = open;
+        this.save(c);
+      });
+    }
 
     const grouped = new Set(cfg.groups.flatMap((g) => g.layers));
     for (const group of cfg.groups) {
@@ -187,10 +201,19 @@ export class LayersView extends ItemView {
       this.dropTarget(box, (layer) => this.moveTo(null, layer));
       return;
     }
-    const box = parent.createDiv({ cls: `arvnfig-layers-group arvnfig-layers-drop${name === null ? " is-ungrouped" : ""}` });
+    const collapsed = name !== null && !!cfg.groups.find((g) => g.name === name)?.collapsed;
+    const box = parent.createDiv({ cls: `arvnfig-layers-group arvnfig-layers-drop${name === null ? " is-ungrouped" : ""}${collapsed ? " is-collapsed" : ""}` });
     box.dataset.group = name ?? "";
     if (name !== null) {
       const head = box.createDiv({ cls: "arvnfig-layers-group-head" });
+      const fold = head.createSpan({ cls: "clickable-icon arvnfig-layers-fold", attr: { "aria-label": collapsed ? "Expand group" : "Collapse group" } });
+      setIcon(fold, collapsed ? "chevron-right" : "chevron-down");
+      fold.addEventListener("click", () => {
+        const c = this.cfg();
+        const g = c.groups.find((x) => x.name === name);
+        if (g) g.collapsed = !g.collapsed;
+        this.save(c);
+      });
       const check = head.createEl("input", { type: "checkbox" });
       const shown = layers.filter((l) => !cfg.hidden.includes(l)).length;
       check.checked = layers.length > 0 && shown === layers.length;
@@ -212,14 +235,15 @@ export class LayersView extends ItemView {
       } else {
         const title = head.createSpan({ cls: "arvnfig-layers-group-name", text: name, attr: { "aria-label": "Double-click to rename" } });
         title.addEventListener("dblclick", () => { this.renameTarget = name; this.draw(); });
+        if (collapsed) head.createSpan({ cls: "arvnfig-layers-count", text: `${layers.length}` , attr: { "aria-label": `${layers.length} ${layers.length === 1 ? "layer" : "layers"}` } });
       }
       const remove = head.createSpan({ cls: "clickable-icon arvnfig-layers-remove", attr: { "aria-label": "Delete group (its layers stay)" } });
       setIcon(remove, "x");
       remove.addEventListener("click", () => this.deleteGroup(name));
-      if (layers.length === 0) box.createDiv({ cls: "arvnfig-layers-hint", text: "Drop layers here" });
+      if (layers.length === 0 && !collapsed) box.createDiv({ cls: "arvnfig-layers-hint", text: "Drop layers here" });
     }
     const colors = layerColors(cfg, this.names);
-    for (const layer of layers) {
+    for (const layer of collapsed ? [] : layers) {
       const row = box.createDiv({ cls: "arvnfig-layers-row", attr: { draggable: "true" } });
       row.dataset.layer = layer;
       if (this.layerRenameTarget === layer) {
@@ -284,6 +308,29 @@ export class LayersView extends ItemView {
       e.stopPropagation();
       onDrop(layer);
     });
+  }
+
+  /** The editor showing the panel's note: the one used last, or any. */
+  private noteLeaf(): WorkspaceLeaf | null {
+    const isIt = (l: WorkspaceLeaf | null): l is WorkspaceLeaf => !!l && l.view instanceof MarkdownView && l.view.file === this.file;
+    const recent = this.app.workspace.getMostRecentLeaf();
+    if (isIt(recent)) return recent;
+    let found: WorkspaceLeaf | null = null;
+    this.app.workspace.iterateAllLeaves((l) => { if (!found && isIt(l)) found = l; });
+    return found;
+  }
+
+  /** New layer: [= ] and [/=] at the cursor in the note, ready for the name. */
+  insertLayer(): void {
+    const leaf = this.noteLeaf();
+    const view = leaf?.view;
+    if (!leaf || !(view instanceof MarkdownView)) { new Notice("Open the note in an editor to add a layer."); return; }
+    if (view.getMode() === "preview") { new Notice("Switch to editing to add a layer."); return; }
+    const cm = (view.editor as unknown as { cm?: EditorView }).cm;
+    if (!cm) return;
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    view.editor.focus();
+    insertLayerTags(cm);
   }
 
   /** Put a layer in a group, or in none (null). */

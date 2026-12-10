@@ -1,5 +1,6 @@
 // Layer suggestions: typing [= (or [l) lists the note's layers, so an existing
-// one can be picked instead of typed. Picking inserts [= name], and the
+// one can be picked instead of typed. When the note shares its layers with a
+// folder, the layers of the folder's other notes follow. Picking inserts [= name], and the
 // closing [/=] after it unless that's turned off in the settings.
 
 import {
@@ -13,14 +14,22 @@ import {
 } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { layerNames, layerState } from "./parse";
+import type { FolderLayers } from "./folderNames";
 
-interface LayerSuggestion { name: string; isNew: boolean }
+interface LayerSuggestion { name: string; isNew: boolean; elsewhere?: boolean }
 
 /** "[=" or "[l", or that and a space and the start of a name, just before the cursor. */
 const TRIGGER = /\[([lL]|=)(?: ([^\]\n]*))?$/;
 
 export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
-  constructor(app: App, private enabled: () => boolean, private autoClose: () => boolean) {
+  constructor(
+    app: App,
+    private enabled: () => boolean,
+    private autoClose: () => boolean,
+    private folders: FolderLayers,
+    /** The folder a note shares its layers with ("a/b/" or "/"), or null. */
+    private sharedFolder: (path: string) => string | null,
+  ) {
     super(app);
     this.limit = 50;
     this.setInstructions([
@@ -44,12 +53,31 @@ export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
     const parsed = cm?.state.field(layerState, false);
     const query = ctx.query.trim();
     const q = query.toLowerCase();
-    const names = parsed ? layerNames(parsed) : [];
+    const own = parsed ? layerNames(parsed) : [];
+    const names = [...own, ...this.folderNames(ctx).filter((n) => !own.includes(n))];
     const found = names.filter((n) => n.toLowerCase().includes(q))
       // Names that start with what's typed come first.
       .sort((a, b) => Number(!a.toLowerCase().startsWith(q)) - Number(!b.toLowerCase().startsWith(q)));
     const exact = names.some((n) => n.toLowerCase() === q);
-    return query && !exact ? [...found.map((name) => ({ name, isNew: false })), { name: query, isNew: true }] : found.map((name) => ({ name, isNew: false }));
+    const listed = found.map((name) => ({ name, isNew: false, elsewhere: !own.includes(name) }));
+    return query && !exact ? [...listed, { name: query, isNew: true }] : listed;
+  }
+
+  /** The layers of the other notes in the folder this note shares its layers with. */
+  private folderNames(ctx: EditorSuggestContext): string[] {
+    const path = ctx.file?.path;
+    const folder = path ? this.sharedFolder(path) : null;
+    if (!path || folder === null) return [];
+    // Not all read yet: list what's known now, and again once they are.
+    if (!this.folders.ready(folder, path)) void this.folders.warm(folder, path).then(() => this.refresh());
+    return this.folders.namesNow(folder, path);
+  }
+
+  /** Ask again with the same text, if the list is still open (Obsidian's internal trigger). */
+  private refresh(): void {
+    const ctx = this.context;
+    if (!ctx?.file) return;
+    (this as unknown as { trigger?: (editor: Editor, file: TFile, force: boolean) => void }).trigger?.(ctx.editor, ctx.file, true);
   }
 
   renderSuggestion(s: LayerSuggestion, el: HTMLElement): void {
@@ -57,6 +85,7 @@ export class LayerSuggest extends EditorSuggest<LayerSuggestion> {
     const content = el.createDiv({ cls: "suggestion-content" });
     content.createDiv({ cls: "suggestion-title", text: s.name });
     if (s.isNew) content.createDiv({ cls: "suggestion-note", text: "New layer" });
+    else if (s.elsewhere) content.createDiv({ cls: "suggestion-note", text: "In other notes in the folder" });
   }
 
   selectSuggestion(s: LayerSuggestion): void {

@@ -178,8 +178,12 @@ function autoClose(enabled: () => boolean, options: () => LayerOptions): Extensi
     if ((before.slice(0, m.index).match(/`/g)?.length ?? 0) % 2 === 1) return false;
     const after = line.text.slice(from - line.from);
     const skip = after.startsWith("]") ? 1 : 0;
-    // Already closed right after: just type the ].
-    if (after.slice(skip).startsWith("[/")) return false;
+    // Already closed right after: step over a ] that's there, or just type it.
+    if (after.slice(skip).startsWith("[/")) {
+      if (!skip) return false;
+      view.dispatch({ selection: EditorSelection.cursor(from + 1), userEvent: "select" });
+      return true;
+    }
     view.dispatch({
       changes: { from, to: to + skip, insert: "]" + closingFor(m[1]) },
       selection: EditorSelection.cursor(from + 1),

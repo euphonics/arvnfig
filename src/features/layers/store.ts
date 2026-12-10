@@ -4,7 +4,8 @@
 // them with the other notes in its folder (and its subfolders): then they're
 // kept under the folder's key, "Folder/" ("/" for the vault's top folder).
 
-export interface LayerGroup { name: string; layers: string[] }
+/** `collapsed`: the panel shows only the group's heading. */
+export interface LayerGroup { name: string; layers: string[]; collapsed?: boolean }
 
 /** "If Layer 1 is shown, then hide Group 3 and show Layer 2." */
 export interface LayerRule {
@@ -76,7 +77,7 @@ export function renameInConfig(cfg: NoteLayers, from: string, to: string): NoteL
   const uniq = (list: string[]) => [...new Set(list)];
   const out: NoteLayers = {
     hidden: uniq(cfg.hidden.map(swap)),
-    groups: cfg.groups.map((g) => ({ name: g.name, layers: uniq(g.layers.map(swap)) })),
+    groups: cfg.groups.map((g) => ({ ...g, layers: uniq(g.layers.map(swap)) })),
     rules: cfg.rules.map((r) => ({
       ...r,
       when: { ...r.when, name: r.when.kind === "layer" ? swap(r.when.name) : r.when.name },

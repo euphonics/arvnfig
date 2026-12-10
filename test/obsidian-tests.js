@@ -1594,6 +1594,17 @@
       drag("scene b", () => panel.contentEl.querySelector(".arvnfig-layers-group.is-ungrouped"));
       await wait(300);
       ok(JSON.stringify(plugin().settings.layerNotes[path].groups[0].layers) === JSON.stringify(["layer1"]), "layers groups: dragged back out");
+      // Collapse a group: only its heading, with a count; Expand groups opens it again.
+      panel.contentEl.querySelector('.arvnfig-layers-group[data-group="Side character"] .arvnfig-layers-fold').click();
+      await wait(300);
+      const g0 = () => panel.contentEl.querySelector('.arvnfig-layers-group[data-group="Side character"]');
+      ok(plugin().settings.layerNotes[path].groups[0].collapsed === true && !g0().querySelector(".arvnfig-layers-row") && g0().querySelector(".arvnfig-layers-count")?.textContent === "1", "layers groups: collapsed to its heading and a count");
+      ok(!!panel.contentEl.querySelector('.arvnfig-layers-row[data-layer="scene b"]'), "layers groups: ungrouped layers stay listed");
+      const groupsButton = () => [...panel.contentEl.querySelectorAll(".arvnfig-layers-button")].find((b) => /groups$/.test(b.textContent));
+      ok(groupsButton()?.textContent === "Expand groups", `layers groups: the button offers Expand groups: ${groupsButton()?.textContent}`);
+      groupsButton().click();
+      await wait(300);
+      ok(!plugin().settings.layerNotes[path].groups[0].collapsed && !!g0().querySelector('.arvnfig-layers-row[data-layer="layer1"]') && groupsButton()?.textContent === "Collapse groups", "layers groups: Expand groups opens them");
 
       // Rules: if layer1 is shown, hide layer2 and show scene b.
       const cfg = plugin().settings.layerNotes[path];
@@ -1761,9 +1772,76 @@
         cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
         await wait(300);
         ok(lastLine().endsWith(" [= scene b][/=]"), `layer suggestions: picking adds the closing tag: ${JSON.stringify(lastLine())}`);
+        // New layer: the panel's button puts [= ][/=] at the cursor, ready for the name.
+        await panel.refresh();
+        const s1 = cm.state.doc.length;
+        cm.dispatch({ changes: { from: s1, insert: "\nNew " }, selection: { anchor: s1 + 5 } });
+        [...panel.contentEl.querySelectorAll(".arvnfig-layers-button")].find((b) => b.textContent === "New layer").click();
+        await wait(200);
+        ok(lastLine() === "New [= ][/=]" && cm.state.selection.main.head === cm.state.doc.length - 5, `new layer: the button inserts the tags: ${JSON.stringify(lastLine())} ${cm.state.doc.length - cm.state.selection.main.head}`);
+        ok(app.workspace.activeLeaf === leaf, "new layer: the note gets focus back");
+        for (const ch of "fresh") typeKey(ch);
+        typeKey("]");
+        await wait(200);
+        ok(lastLine() === "New [= fresh][/=]" && cm.state.selection.main.head === cm.state.doc.length - 4, `new layer: typing ] steps over the one there: ${JSON.stringify(lastLine())}`);
+        // The command wraps the selection.
+        const s3 = cm.state.doc.length;
+        cm.dispatch({ changes: { from: s3, insert: "\nwrap me" }, selection: { anchor: s3 + 1, head: s3 + 8 } });
+        app.commands.executeCommandById("arvnfig:insert-new-layer");
+        await wait(200);
+        ok(lastLine() === "[= ]wrap me[/=]" && cm.state.selection.main.head === s3 + 4, `new layer: the command wraps the selection: ${JSON.stringify(lastLine())}`);
         plugin().settings.layerOptions.autoClose = false;
         cm.dispatch({ changes: { from: start, to: cm.state.doc.length } });
         await wait(200);
+      }
+
+      // Shared with a folder: [= also lists the layers of the folder's other notes.
+      {
+        const dir = "Arvnfig Layer Folder Test";
+        if (!app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir);
+        const a = await app.vault.create(`${dir}/A ${Date.now()}.md`, "Here ");
+        const b = await app.vault.create(`${dir}/B ${Date.now()}.md`, "x [= from b]text[/=] y\n");
+        const fl = app.workspace.getLeaf("tab");
+        try {
+          await fl.openFile(a);
+          app.workspace.setActiveLeaf(fl, { focus: true });
+          await wait(400);
+          const fcm = fl.view.editor.cm;
+          fcm.focus();
+          const items = () => [...document.querySelectorAll(".suggestion-container .suggestion-item")].map((e) => e.textContent);
+          const typeIn = async (text) => {
+            for (const ch of text) {
+              const at = fcm.state.selection.main.head;
+              fcm.dispatch({ changes: { from: at, insert: ch }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+              await wait(50);
+            }
+            await wait(500);
+          };
+          fcm.dispatch({ selection: { anchor: fcm.state.doc.length } });
+          await typeIn("[= fr");
+          ok(!items().some((t) => t.startsWith("from b")), `layer suggestions: not shared, other notes' layers aren't listed: ${JSON.stringify(items())}`);
+          fcm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+          fcm.dispatch({ changes: { from: 0, to: fcm.state.doc.length, insert: "Here " }, selection: { anchor: 5 } });
+          await wait(200);
+          plugin().settings.layerNotes[`${dir}/`] = { hidden: [], groups: [], rules: [] };
+          await typeIn("[= fr");
+          for (let i = 0; i < 20 && !items().some((t) => t.startsWith("from b")); i++) await wait(100);
+          ok(items().includes("from bIn other notes in the folder"), `layer suggestions: shared with the folder, its notes' layers are listed: ${JSON.stringify(items())}`);
+          fcm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+          await wait(300);
+          ok(fcm.state.doc.toString().startsWith("Here [= from b]"), `layer suggestions: picking one from the folder: ${JSON.stringify(fcm.state.doc.toString())}`);
+        } catch (e) {
+          ok(false, `layer suggestions (folder): ERROR ${e.message}`);
+        } finally {
+          fl.detach();
+          delete plugin().settings.layerNotes[`${dir}/`];
+          await app.vault.delete(a);
+          await app.vault.delete(b);
+          const folder = app.vault.getAbstractFileByPath(dir);
+          if (folder) await app.vault.delete(folder, true);
+          app.workspace.setActiveLeaf(leaf, { focus: true });
+          await wait(200);
+        }
       }
 
       // Rename a layer from the panel: every tag, and its settings.

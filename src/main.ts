@@ -251,7 +251,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
   { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
   { name: "Find options", desc: "Match case, whole word, regex, find in selection and preserve case in Obsidian's find bar.", setting: "Find and replace" },
-  { name: "Layers", desc: "Wrap text in [= name]…[/=], then show or hide layers and groups of them from the Layers panel.", setting: "Layers", hotkeys: "layers" },
+  { name: "Layers", desc: "Wrap text in [= name]…[/=], then show or hide layers and groups of them from the Layers panel.", setting: "Layers", hotkeys: "layer" },
   { name: "Threads", desc: "Tag places with [&name] to tie them together across notes; click the 🧵 to go to the next place, or see them all in the Threads panel.", setting: "Enable threads", hotkeys: "thread" },
   { name: "Copy as rich text / clean text", desc: "Copy with real formatting for other apps, or as plain text without Markdown.", setting: "Copy as clean text", hotkeys: "Arvnfig: Copy as" },
 ];

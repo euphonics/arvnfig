@@ -15,14 +15,14 @@ My text. [= layer1]Part of layer 1, [= layer2]and layer 2[/=], back to layer 1. 
 ```
 
 - **Tags:** `[= name]` opens a layer and `[/=]` closes it. The older `[l name]` and `[/l]` still work, and both kinds can be mixed. Names can be anything, spaces included. A layer can appear any number of times in a note, and layers can be inside other layers.
-- **Typing help:** typing `[=` lists the note's layers, or offers **New layer**. Typing the `]` of an opening tag adds the closing tag, with the cursor between them.
+- **Typing help:** typing `[=` lists the note's layers, or offers **New layer**. When the note shares its layers with its folder, the layers of the folder's other notes are listed too. **New layer** in the panel (or the **Insert a new layer** command) puts `[= ]` and `[/=]` at the cursor, or around the selection, ready for the name; typing `]` after the name steps over the one already there. Typing the `]` of an opening tag adds the closing tag, with the cursor between them.
 - **Colors and styles:** each shown layer has its own color in the editor. In the panel you can pick another color or make a layer bold, italic or underlined.
 - **End marker:** in Live Preview, where tags are hidden, a small 📑 marks where a layer ends. Click it to show the tags.
 - **In the editor:** hidden layers fold away. Put the cursor on a hidden layer and it shows faded, with its tags. The tags of shown layers appear while the cursor is in the layer. A tag without a partner gets a red underline.
 - **Layers panel** (ribbon icon or **Open layers panel**):
   - checkboxes show and hide each layer, and Show all and Hide all do every layer;
   - double-click a name to rename the layer everywhere in the note, in one undoable step;
-  - drag layers into **groups**, which show or hide together;
+  - drag layers into **groups**, which show or hide together; collapse a group to its heading, or all of them with **Collapse groups**;
   - **rules** of the form *If [layer or group] is [shown / hidden], then [show / hide] [layer or group]*, with more actions and an **and vice versa** option that makes two layers exclusive. Rules can't loop.
 - **Reading view and the copy commands** leave out hidden layers and all tags.
 - **Saved per note, or per folder:** what's shown or hidden is stored in the plugin's settings, never in the note. A note's layer settings can be shared with every note in its folder, so layers with the same names behave the same everywhere in it.

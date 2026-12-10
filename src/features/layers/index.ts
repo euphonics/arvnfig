@@ -8,6 +8,8 @@ import { layersChanged, layersEditor, type LayerOptions } from "./editor";
 import { LAYERS_VIEW, LayersView, PANEL_CSS, layersInNote } from "./panel";
 import { TAG_SOURCE, applyLayers, parseText, type ParsedLayers } from "./parse";
 import { LayerSuggest } from "./suggest";
+import { FolderLayers } from "./folderNames";
+import { insertLayerTags } from "./insert";
 import { LayerStore, type LayerData } from "./store";
 
 export type { LayerData } from "./store";
@@ -24,7 +26,7 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
   const isHidden = (path: string, name: string) => enabled() && store.isHidden(path, name);
 
   plugin.registerEditorExtension(layersEditor(isHidden, enabled, (path) => store.peek(path), options));
-  plugin.registerEditorSuggest(new LayerSuggest(app, enabled, () => options().autoClose));
+  plugin.registerEditorSuggest(new LayerSuggest(app, enabled, () => options().autoClose, new FolderLayers(app), (path) => store.sharedFolder(path)));
   plugin.registerView(LAYERS_VIEW, (leaf) => new LayersView(leaf, store));
   const style = document.head.createEl("style", { attr: { id: "arvnfig-layers-css" } });
   style.textContent = PANEL_CSS;
@@ -54,6 +56,16 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
   };
   plugin.addCommand({ id: "open-layers-panel", name: "Open layers panel", callback: () => void openPanel() });
   plugin.addRibbonIcon("layers", "Open layers panel", () => void openPanel());
+  plugin.addCommand({
+    id: "insert-new-layer",
+    name: "Insert a new layer",
+    editorCheckCallback: (checking, editor, ctx) => {
+      const cm = (editor as unknown as { cm?: EditorView }).cm;
+      if (!enabled() || !cm || (ctx instanceof MarkdownView && ctx.getMode() === "preview")) return false;
+      if (!checking) insertLayerTags(cm);
+      return true;
+    },
+  });
   for (const shown of [true, false]) {
     plugin.addCommand({
       id: shown ? "show-all-layers" : "hide-all-layers",
