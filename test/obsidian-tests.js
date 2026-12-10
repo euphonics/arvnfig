@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "leftoff", "aliases", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "wrap", "leftoff", "comments", "aliases", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -2387,6 +2387,59 @@
     }
   }
 
+  // Wrap text: Wrap in quotes, and wrap commands added in settings.
+  if (want("wrap")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    const savedWraps = plugin().settings.wraps.map((w) => ({ ...w }));
+    try {
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      await wait(300);
+      const set = async (text, anchor, head = anchor) => {
+        cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text } });
+        await wait(150);
+        cm.dispatch({ selection: { anchor, head } });
+      };
+      const run = async (id) => { const r = app.commands.executeCommandById(id); await wait(200); return r; };
+      const t1 = "She said hello there.";
+      await set(t1, t1.indexOf("hello"), t1.indexOf("hello") + "hello there".length);
+      await run("arvnfig:wrap-in-quotes");
+      ok(doc() === "She said \"hello there\".", `wrap: the selection in quotes: ${JSON.stringify(doc())}`);
+      const sel = cm.state.selection.main;
+      ok(cm.state.sliceDoc(sel.from, sel.to) === "hello there", `wrap: the text stays selected inside the quotes: ${JSON.stringify(cm.state.sliceDoc(sel.from, sel.to))}`);
+      leaf.view.editor.undo();
+      await wait(100);
+      ok(doc() === t1, "wrap: one undo");
+      await set("  - a list item  \nnext", 6);
+      await run("arvnfig:wrap-in-quotes");
+      ok(doc() === "  - \"a list item\"  \nnext", `wrap: no selection wraps the line's text, bullet outside: ${JSON.stringify(doc())}`);
+      ok(cm.state.selection.main.head === 7, `wrap: the cursor stays on its character: ${cm.state.selection.main.head}`);
+      await set("one\ntwo", 0);
+      cm.dispatch({ selection: cm.state.selection.constructor.create([cm.state.selection.constructor.cursor(0), cm.state.selection.constructor.cursor(7)]) });
+      await run("arvnfig:wrap-in-quotes");
+      ok(doc() === "\"one\"\n\"two\"", `wrap: several cursors: ${JSON.stringify(doc())}`);
+      await set("\n", 0);
+      await run("arvnfig:wrap-in-quotes");
+      ok(doc() === "\n", "wrap: a blank line stays as it is");
+      // A wrap command added in settings.
+      plugin().settings.wraps = [{ open: "[[", close: "]]" }];
+      plugin().syncWraps();
+      const id = "arvnfig:wrap-custom-5b.5b-5d.5d";
+      ok(app.commands.findCommand(id)?.name === "Arvnfig: Wrap in [[…]]", `wrap: an added wrap gets its command: ${app.commands.findCommand(id)?.name}`);
+      await set("Jen and Blake", 0, 3);
+      await run(id);
+      ok(doc() === "[[Jen]] and Blake", `wrap: the added command wraps: ${JSON.stringify(doc())}`);
+      plugin().settings.wraps = [];
+      plugin().syncWraps();
+      ok(!app.commands.findCommand(id), "wrap: removing it takes its command away");
+    } finally {
+      plugin().settings.wraps = savedWraps;
+      plugin().syncWraps();
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
+      await wait(200);
+    }
+  }
+
   // Headings to aliases, and picking one links the heading.
   if (want("leftoff")) {
     const plugin = () => app.plugins.plugins.arvnfig;
@@ -2448,6 +2501,154 @@
       Object.assign(plugin().settings.leftOff, savedLeftOff);
       if (markFile) await app.vault.delete(markFile);
       if (offFile) await app.vault.delete(offFile);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved } });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
+  if (want("comments")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    const savedComments = { ...plugin().settings.comments };
+    const p = "Arvnfig Comment Test.md";
+    let file = null;
+    let rleaf = null;
+    const faded = () => [...cm.contentDOM.querySelectorAll(".arvnfig-comment")].map((e) => e.textContent);
+    try {
+      Object.assign(plugin().settings.comments, { enabled: true, marker: "//", opacity: 0.5 });
+      plugin().restyleComments();
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "JOHN walks // fix this\nsee https://x.com\n// whole line\n`a // b`\nplain" } });
+      await wait(300);
+      const f1 = faded();
+      ok(f1.includes("// fix this") && f1.includes("// whole line"), `comments: text after // is faded: ${JSON.stringify(f1)}`);
+      ok(!f1.some((t) => t.includes("x.com")) && !f1.some((t) => t.includes("a // b")), `comments: urls and inline code aren't: ${JSON.stringify(f1)}`);
+      const el = cm.contentDOM.querySelector(".arvnfig-comment");
+      ok(el && Math.abs(parseFloat(getComputedStyle(el).opacity) - 0.5) < 0.01, `comments: faded to the set opacity: ${el && getComputedStyle(el).opacity}`);
+      plugin().settings.comments.opacity = 0.3;
+      plugin().restyleComments();
+      await wait(100);
+      ok(Math.abs(parseFloat(getComputedStyle(cm.contentDOM.querySelector(".arvnfig-comment")).opacity) - 0.3) < 0.01, "comments: changing the setting changes it");
+      // Typing a marker fades the rest of the line.
+      cm.dispatch({ changes: { from: cm.state.doc.length - 2, insert: " // " }, userEvent: "input.type" });
+      await wait(200);
+      ok(faded().includes("// in"), `comments: typing the marker fades the rest: ${JSON.stringify(faded())}`);
+      // Own marker.
+      plugin().settings.comments.marker = ";;";
+      plugin().restyleComments();
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "a ;; mine\nb // not now" } });
+      await wait(300);
+      ok(JSON.stringify(faded()) === JSON.stringify([";; mine"]), `comments: own marker: ${JSON.stringify(faded())}`);
+      // Off.
+      plugin().settings.comments.enabled = false;
+      plugin().restyleComments();
+      await wait(200);
+      ok(faded().length === 0, "comments: off, nothing is faded");
+      // Reading view.
+      Object.assign(plugin().settings.comments, { enabled: true, marker: "//" });
+      plugin().restyleComments();
+      file = app.vault.getAbstractFileByPath(p) ?? await app.vault.create(p, "");
+      await app.vault.modify(file, "Line one // aside **bold** end\nLine two\n\nhttps://x.com stays\n\n- item // note\n");
+      rleaf = app.workspace.getLeaf("tab");
+      await rleaf.openFile(file, { state: { mode: "preview" } });
+      await wait(800);
+      const rd = [...rleaf.view.containerEl.querySelectorAll(".markdown-preview-view .arvnfig-comment")].map((e) => e.textContent);
+      ok(rd.includes("// aside bold end") && rd.includes("// note") && !rd.some((t) => t.includes("Line two") || t.includes("x.com")), `comments: reading view fades to the line's end only: ${JSON.stringify(rd)}`);
+      rleaf.detach();
+      rleaf = null;
+
+      // Hidden: a note whose property is false.
+      Object.assign(plugin().settings.comments, { guard: "ask", showByDefault: true, hiddenMark: false });
+      plugin().restyleComments();
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      const hiddenText = "---\nshow_arvnfig_comments: false\n---\nFirst line // model note\n// whole model line\nSecond line\nThird";
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: hiddenText }, selection: { anchor: hiddenText.length } });
+      await wait(300);
+      const lineText = (n) => [...cm.contentDOM.querySelectorAll(".cm-line")].map((e) => e.textContent);
+      const shownLines = lineText().join("|");
+      ok(!shownLines.includes("model note") && !shownLines.includes("whole model line") && shownLines.includes("First line") && shownLines.includes("Second line"), `comments hidden: left out of the editor: ${shownLines}`);
+      ok(!lineText().some((t) => t === ""), `comments hidden: a whole-line comment leaves no blank line: ${JSON.stringify(lineText())}`);
+      // The cursor on the line shows it.
+      cm.dispatch({ selection: { anchor: doc().indexOf("First line") } });
+      await wait(150);
+      ok(lineText().join("|").includes("// model note") && faded().includes("// model note"), `comments hidden: the cursor's line shows its comment, faded: ${JSON.stringify(faded())}`);
+      // Status bar.
+      cm.dispatch({ selection: { anchor: doc().length } });
+      await wait(400);
+      const st = document.querySelector(".arvnfig-comments-status");
+      ok(st && st.isShown() && st.textContent === "💬 2 hidden", `comments hidden: the status bar counts them: ${st?.textContent}`);
+      // Deleting a selection with hidden comments asks first; Cancel keeps them.
+      const before = doc();
+      const bodyFrom = doc().indexOf("First line");
+      const secondTo = doc().indexOf("Second line") + "Second line".length;
+      cm.dispatch({ selection: { anchor: bodyFrom + 6, head: secondTo } });
+      await wait(100);
+      cm.dispatch(cm.state.update({ changes: { from: bodyFrom + 6, to: secondTo, insert: "" }, userEvent: "delete.selection" }));
+      await wait(300);
+      let modal = document.querySelector(".modal.arvnfig-confirm-delete");
+      // The selection starts on the first line, so its comment shows and isn't counted.
+      ok(modal && doc() === before && /1 hidden comment(?!s)/.test(modal.textContent) && modal.textContent.includes("// whole model line") && !modal.textContent.includes("model note"), `comments guard: asks first about the hidden one, and nothing is deleted yet: ${modal?.textContent}`);
+      modal?.querySelector(".mod-cancel")?.click();
+      await wait(200);
+      ok(doc() === before, "comments guard: Cancel keeps the text");
+      // Confirm deletes.
+      cm.dispatch({ selection: { anchor: bodyFrom + 6, head: secondTo } });
+      cm.dispatch(cm.state.update({ changes: { from: bodyFrom + 6, to: secondTo, insert: "" }, userEvent: "delete.selection" }));
+      await wait(300);
+      modal = document.querySelector(".modal.arvnfig-confirm-delete");
+      modal?.querySelector(".mod-warning")?.click();
+      await wait(200);
+      ok(doc().endsWith("---\nFirst \nThird"), `comments guard: Change anyway deletes: ${JSON.stringify(doc())}`);
+      // Backspace across a collapsed comment line also asks; block mode just blocks.
+      plugin().settings.comments.guard = "block";
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: hiddenText }, selection: { anchor: hiddenText.indexOf("Second line") } });
+      await wait(150);
+      const b2 = doc();
+      const at = doc().indexOf("Second line");
+      cm.dispatch(cm.state.update({ changes: { from: at - 1, to: at }, userEvent: "delete.backward" }));
+      await wait(150);
+      ok(doc() === b2, "comments guard, block: an edit into a hidden line is blocked");
+      // Typing elsewhere is fine.
+      cm.dispatch(cm.state.update({ changes: { from: doc().length, insert: "!" }, userEvent: "input.type" }));
+      await wait(100);
+      ok(doc().endsWith("Third!"), "comments guard: ordinary typing goes through");
+      // Copy as clean text leaves hidden comments out.
+      const clip = navigator.clipboard;
+      const savedWrite = clip.writeText;
+      let copied = null;
+      clip.writeText = async (t) => { copied = t; };
+      try {
+        cm.dispatch({ selection: { anchor: doc().length } });
+        app.commands.executeCommandById("arvnfig:copy-as-clean-text");
+        for (let i = 0; i < 40 && copied === null; i++) await wait(25);
+      } finally { clip.writeText = savedWrite; }
+      ok(copied !== null && !copied.includes("model") && copied.includes("First line") && copied.includes("Second line"), `comments hidden: copy leaves them out: ${JSON.stringify(copied)}`);
+      // The toggle command writes the property.
+      plugin().settings.comments.guard = "ask";
+      await app.vault.modify(file, "---\nshow_arvnfig_comments: false\n---\nKeep // secret aside\n// own line secret\nVisible\n");
+      rleaf = app.workspace.getLeaf("tab");
+      await rleaf.openFile(file, { state: { mode: "preview" } });
+      await wait(900);
+      const rtext = () => rleaf.view.containerEl.querySelector(".markdown-preview-view")?.textContent ?? "";
+      ok(!rtext().includes("secret") && rtext().includes("Keep") && rtext().includes("Visible"), `comments hidden: reading view leaves them out: ${rtext()}`);
+      app.workspace.setActiveLeaf(rleaf, { focus: true });
+      app.commands.executeCommandById("arvnfig:toggle-comments");
+      for (let i = 0; i < 30 && !(await app.vault.read(file)).includes("show_arvnfig_comments: true"); i++) await wait(100);
+      ok((await app.vault.read(file)).includes("show_arvnfig_comments: true"), "comments: the command switches the property to true");
+      // Reading view redraws when it's painted, which a window behind others
+      // may not be: check a newly opened one instead.
+      rleaf.detach();
+      rleaf = app.workspace.getLeaf("tab");
+      await rleaf.openFile(file, { state: { mode: "preview" } });
+      for (let i = 0; i < 30 && !rtext().includes("secret"); i++) await wait(100);
+      ok(rtext().includes("secret aside") && rtext().includes("own line secret"), `comments: reading view shows them after switching: ${rtext()}`);
+    } catch (e) {
+      ok(false, `comments: ERROR ${e.message}`);
+    } finally {
+      Object.assign(plugin().settings.comments, savedComments);
+      plugin().restyleComments();
+      rleaf?.detach();
+      if (file) await app.vault.delete(file);
       cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved } });
       app.workspace.setActiveLeaf(leaf, { focus: true });
     }
@@ -2521,7 +2722,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item:not(.arvnfig-settings-search-row)");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 16, `settings index: at the top, 16 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === 18, `settings index: at the top, 18 features: ${rows.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Alphabetical: the index, and the sections below it.
@@ -2556,7 +2757,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 13 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === 15 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -2572,7 +2773,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 12 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === 14 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

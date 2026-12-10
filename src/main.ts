@@ -12,6 +12,8 @@ import { registerAliasHash } from "./features/aliasHash";
 import { DEFAULT_MENTIONS, registerMentions, type MentionOptions } from "./features/mentions";
 import { registerJoinLines } from "./features/joinLines";
 import { DEFAULT_JOIN, type JoinOptions } from "./features/joinText";
+import { registerWrap } from "./features/wrap";
+import { QUOTES, cleanWrappers, closingFor, wrapperId, wrapperName, type Wrapper } from "./features/wrapText";
 import { registerRenameSuggest } from "./features/renameSuggest";
 import { DEFAULT_PROJECTS, cleanFolder, projectFor, registerProjects, type ProjectSettings, type ProjectsApi } from "./features/projects";
 import { registerProjectBackgrounds } from "./features/projectBackgrounds";
@@ -26,6 +28,8 @@ import { DEFAULT_LAYER_OPTIONS, registerLayers, type LayerData, type LayerOption
 import { DEFAULT_HEADING_ALIASES, registerHeadingAliases, type HeadingAliasSettings } from "./features/headingAliases";
 import { DEFAULT_THREADS, brassThreadSettings, registerThreads, type ThreadSettings } from "./features/threads/index";
 import { DEFAULT_LEFT_OFF, DEFAULT_LEFT_OFF_TEXT, brassLeftOffSettings, leftOffProblem, registerLeftOff, type LeftOffSettings } from "./features/leftOff/index";
+import { DEFAULT_COMMENTS, registerComments, type CommentGuard, type CommentSettings } from "./features/comments/index";
+import { cleanMarker } from "./features/comments/text";
 import type { FindOptions } from "./features/findText";
 
 /** Next mention is paused (user, 2026-12-07): threads do what it can't. Its code stays; true brings back its commands and settings. */
@@ -49,6 +53,8 @@ interface ArvnfigSettings {
   mentionOptions: MentionOptions;
   /** Join lines: what goes between lines, and whether markers come off. */
   joinLines: JoinOptions;
+  /** Wrap commands added in settings, besides Wrap in quotes. */
+  wraps: Wrapper[];
   /** Layers: [= name]…[/=] text that can be shown or hidden. */
   layers: boolean;
   /** Layer colors, the marker, and closing tags typed for you. */
@@ -63,6 +69,8 @@ interface ArvnfigSettings {
   leftOff: LeftOffSettings;
   /** Project folders: scoped switcher and search, backgrounds. */
   projects: ProjectSettings;
+  /** Line comments: text after a marker is faded. */
+  comments: CommentSettings;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -85,6 +93,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   mentions: true,
   mentionOptions: DEFAULT_MENTIONS,
   joinLines: DEFAULT_JOIN,
+  wraps: [],
   layers: true,
   layerOptions: DEFAULT_LAYER_OPTIONS,
   headingAliases: DEFAULT_HEADING_ALIASES,
@@ -92,6 +101,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   threads: DEFAULT_THREADS,
   leftOff: DEFAULT_LEFT_OFF,
   projects: DEFAULT_PROJECTS,
+  comments: DEFAULT_COMMENTS,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -104,6 +114,9 @@ export default class ArvnfigPlugin extends Plugin {
   redrawThreads: () => void = () => {};
   redrawLayers: (() => void) | null = null;
   repaintBackgrounds: () => void = () => {};
+  restyleComments: () => void = () => {};
+  /** Adds and removes the wrap commands after the settings' list changes. */
+  syncWraps: () => void = () => {};
   projects: ProjectsApi | null = null;
   /** For the test suite. */
   threadsApi: unknown = null;
@@ -120,6 +133,7 @@ export default class ArvnfigPlugin extends Plugin {
     registerAliasHash(this, () => this.settings.aliasHash);
     if (SHOW_MENTIONS) registerMentions(this, () => this.settings.mentions, () => this.settings.mentionOptions, () => this.projects?.all() ?? this.settings.projects.list);
     registerJoinLines(this, () => this.settings.joinLines);
+    this.syncWraps = registerWrap(this, () => this.settings.wraps);
     this.projects = registerProjects(this, () => this.settings.projects, async () => { await this.saveSettings(); this.repaintBackgrounds(); });
     this.repaintBackgrounds = registerProjectBackgrounds(this, () => this.settings.projects, () => this.projects?.all() ?? this.settings.projects.list);
     this.redrawLayers = registerLayers(this, () => this.settings.layerNotes, () => void this.saveSettings(), () => this.settings.layers, () => this.settings.layerOptions).redraw;
@@ -132,6 +146,7 @@ export default class ArvnfigPlugin extends Plugin {
     this.threadsApi = { ...threads, fromBrass: (data: unknown) => brassThreadSettings(data) };
     void this.threadsFromBrass();
     registerLeftOff(this, () => this.settings.leftOff);
+    this.restyleComments = registerComments(this, () => this.settings.comments).restyle;
     void this.leftOffFromBrass();
     registerCloseTabs(this);
     registerSyncPanes(this);
@@ -222,7 +237,9 @@ export default class ArvnfigPlugin extends Plugin {
       layerNotes: data.layerNotes ?? {},
       threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
       leftOff: { ...DEFAULT_LEFT_OFF, ...(data.leftOff ?? {}) },
+      comments: { ...DEFAULT_COMMENTS, ...(data.comments ?? {}), marker: cleanMarker(data.comments?.marker), property: (data.comments?.property ?? "").trim() || DEFAULT_COMMENTS.property },
       joinLines: { ...DEFAULT_JOIN, ...(data.joinLines ?? {}) },
+      wraps: cleanWrappers(data.wraps),
       mentionOptions: { ...DEFAULT_MENTIONS, ...(data.mentionOptions ?? {}) },
       layerOptions: { ...DEFAULT_LAYER_OPTIONS, ...(data.layerOptions ?? {}) },
       headingAliases: { ...DEFAULT_HEADING_ALIASES, ...(data.headingAliases ?? {}), added: { ...(data.headingAliases?.added ?? {}) } },
@@ -244,8 +261,10 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   ...!SHOW_MENTIONS ? [] : [{ name: "Next mention of a link", desc: "Step through every link to a note, in this note and then in other notes, from any link to it.", setting: "Next and previous mention of a link", hotkeys: "mention" }],
   { name: "Projects", desc: "Register project folders: the quick switcher and search start inside the current note's project, and each project can have a background image.", setting: "Projects", hotkeys: "project" },
   { name: "Join lines", desc: "Join the selected lines (or the paragraph) into one line: line breaks and blank lines become single spaces.", setting: "Join lines", hotkeys: "Arvnfig: Join" },
+  { name: "Wrap text", desc: "Wrap the selection, or the current line, in quotes or in characters you choose.", setting: "Wrap text", hotkeys: "Arvnfig: Wrap" },
   { name: "Headings to aliases", desc: "A note's headings become its aliases; picking one in the [[ suggestions links the heading.", setting: "Headings to aliases", hotkeys: "aliases" },
   { name: "Where you left off", desc: "Mark where you stopped with a dated marker line; opening the note goes back there.", setting: "Go to the marker when a note opens", hotkeys: "Anchor" },
+  { name: "Line comments", desc: "Text after // (or a marker you choose) is faded, or hidden in notes that turn comments off, so notes (yours or an AI's) stay out of the way.", setting: "Line comments", hotkeys: "comments" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -430,14 +449,54 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(lo.autoClose).onChange(async (v) => { lo.autoClose = v; await save(); }));
 
     this.joinSettings(containerEl, save);
+    this.wrapSettings(containerEl, save);
     this.headingAliasSettings(containerEl, save);
     this.threadSettings(containerEl, save);
     this.leftOffSettings(containerEl, save);
+    this.commentSettings(containerEl, save);
     this.projectSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
     this.sortSections(index);
     this.featureIndex(index);
     this.searchBox(searchEl, index);
+  }
+
+  private commentSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const c = this.plugin.settings.comments;
+    const apply = async () => { await save(); this.plugin.restyleComments(); };
+    new Setting(containerEl).setName("Line comments").setHeading();
+    new Setting(containerEl)
+      .setName("Enable line comments")
+      .setDesc("From the marker to the end of the line is a comment. The marker counts at a line's start or after a space, so links like https:// stay as they are. Not in code or the properties. Off: comments are ordinary text.")
+      .addToggle((t) => t.setValue(c.enabled).onChange(async (v) => { c.enabled = v; await apply(); }));
+    new Setting(containerEl)
+      .setName("Comment marker")
+      .setDesc("What starts a comment. Default: //")
+      .addText((t) => t.setPlaceholder("//").setValue(c.marker).onChange(async (v) => { c.marker = cleanMarker(v); await apply(); }));
+    new Setting(containerEl)
+      .setName("How faded")
+      .setDesc("How shown comments look. Lower is fainter.")
+      .addSlider((sl) => sl.setLimits(0.1, 1, 0.05).setValue(c.opacity).setDynamicTooltip().onChange(async (v) => { c.opacity = v; await apply(); }));
+    new Setting(containerEl)
+      .setName("Show comments in notes without the property")
+      .setDesc("Each note can show or hide its comments with the property below; the command Show or hide comments in this note, or the 💬 in the status bar, sets it. Hidden comments are left out of the editor (put the cursor on the line to see one), reading view and the copy commands. This is for notes that don't have the property.")
+      .addToggle((t) => t.setValue(c.showByDefault).onChange(async (v) => { c.showByDefault = v; await apply(); }));
+    new Setting(containerEl)
+      .setName("Property name")
+      .setDesc("true shows the note's comments, false hides them.")
+      .addText((t) => t.setPlaceholder("show_arvnfig_comments").setValue(c.property).onChange(async (v) => { c.property = v.trim() || "show_arvnfig_comments"; await apply(); }));
+    new Setting(containerEl)
+      .setName("Mark where comments are hidden")
+      .setDesc("A small mark where a hidden comment is, in the editor. Click it to see the comment. A comment on a line of its own takes the line, so its mark sits at the start of the next line.")
+      .addToggle((t) => t.setValue(c.hiddenMark).onChange(async (v) => { c.hiddenMark = v; await apply(); }))
+      .addText((t) => t.setPlaceholder("💬").setValue(c.hiddenMarkText).onChange(async (v) => { c.hiddenMarkText = v.trim() || "💬"; await apply(); }));
+    new Setting(containerEl)
+      .setName("When an edit changes hidden comments")
+      .setDesc("For example, select some lines and type, delete or paste over them, or find and replace. Ask first: shows the comments. Block: the edit doesn't happen. Allow: no check.")
+      .addDropdown((d) => d
+        .addOptions({ ask: "Ask first", block: "Block", allow: "Allow" })
+        .setValue(c.guard)
+        .onChange(async (v) => { c.guard = v as CommentGuard; await save(); }));
   }
 
   /** What's typed in the search box; kept when the tab redraws. */
@@ -531,6 +590,40 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setName("Take markers off joined lines")
       .setDesc("On: list bullets and numbers, checkboxes, > quote marks and # heading marks come off the lines joined onto the first, so they don't end up in the middle of the line. The first line keeps its own.")
       .addToggle((t) => t.setValue(j.stripMarkers).onChange(async (v) => { j.stripMarkers = v; await save(); }));
+  }
+
+  private wrapSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const list = this.plugin.settings.wraps;
+    new Setting(containerEl).setName("Wrap text").setHeading()
+      .setDesc(`The command Wrap in quotes puts ${QUOTES.open} before and ${QUOTES.close} after the selected text. With nothing selected, it wraps the current line's text; its indent, bullet, checkbox, > or # stay outside. Add your own wraps below: each gets its own command, Wrap in …. No hotkeys are set: assign them in Settings → Hotkeys.`);
+    for (const w of list) {
+      new Setting(containerEl)
+        .setName(`Wrap in ${wrapperName(w)}`)
+        .setDesc(`Before: ${w.open}   After: ${w.close}`)
+        .addExtraButton((b) => b.setIcon("trash").setTooltip("Remove this command").onClick(async () => {
+          list.splice(list.indexOf(w), 1);
+          await save();
+          this.plugin.syncWraps();
+          this.display();
+        }));
+    }
+    let open = "";
+    let close = "";
+    const add = new Setting(containerEl)
+      .setName("Add a wrap command")
+      .setDesc("Type what goes before the text, and what goes after. Leave After empty for the same text, or the matching bracket: ( gives ), [[ gives ]].")
+      .addText((t) => t.setPlaceholder("Before").onChange((v) => { open = v; }))
+      .addText((t) => t.setPlaceholder("After").onChange((v) => { close = v; }))
+      .addButton((b) => b.setButtonText("Add").onClick(async () => {
+        if (open === "") { new Notice("Type what goes before the text first."); return; }
+        const w = { open, close: close || closingFor(open) };
+        if (list.some((x) => wrapperId(x) === wrapperId(w))) { new Notice(`Wrap in ${wrapperName(w)} is already there.`); return; }
+        list.push(w);
+        await save();
+        this.plugin.syncWraps();
+        this.display();
+      }));
+    add.settingEl.addClass("arvnfig-wrap-add");
   }
 
   private leftOffSettings(containerEl: HTMLElement, save: () => Promise<void>): void {

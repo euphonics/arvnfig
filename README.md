@@ -81,6 +81,16 @@ Register the folders you work in as projects. A note is in a project when it's i
 - **Settings:** the marker's text, with `{{date}}` and `{{time}}` and their formats; whether opening a note goes to the marker; linking the date to its daily note; asking before replacing a marker (Delete old, add new / Keep both / Cancel).
 - **With Brass:** moved here from Brass (Apache 2.0, see `NOTICE`). The first time Arvnfig loads, it copies Brass's left-off settings. Markers are found by their text, so old ones keep working.
 
+### Line comments
+
+From `//` (or a marker you choose) to the end of the line is a comment, drawn faded. The marker counts at a line's start or after a space, so `https://` stays as it is; not in code or the properties.
+
+Each note can hide its comments with the property `show_arvnfig_comments: false`. Set it with **Show or hide comments in this note**, or click the 💬 count in the status bar. Notes without the property follow a setting.
+
+- **Hidden comments** are left out of the editor, reading view and the copy commands. A line that's only a comment collapses away. Put the cursor on the line to see its comment.
+- **Edits that would change a hidden comment** (typing or pasting over a selection, deleting, find and replace) ask first and list the comments; or block them, or allow them (setting).
+- **For AI tools:** a model can keep its notes on `//` lines in a note with `show_arvnfig_comments: false`. The notes stay in the file for the model, out of your way while you write.
+
 ## Editing commands
 
 ### Find options in Obsidian's find bar
@@ -114,13 +124,17 @@ Adds VS Code-style buttons to Obsidian's own find and replace bar:
 
 **Join lines** joins the selected lines, or the current paragraph, into one line. Each line break, with blank lines and spaces around it, becomes one space. List bullets, checkboxes, quote marks and heading marks come off the joined lines (setting). Works with several cursors in one undo step.
 
+### Wrap text
+
+**Wrap in quotes** puts “ ” around the selection, or the current line's text (its indent, bullet, checkbox, `>` or `#` stay outside). Add your own wraps in settings, such as `**` or `[[ ]]`: each gets its own command, Wrap in ….
+
 ### Copy as rich text / clean text
 
 Two commands copy the selection, or the whole note without its properties.
 
 - **Copy as rich text** pastes into Google Docs, Word or Gmail with real headings, bold, italics, links, lists, quotes, tables, footnotes and images.
 - **Copy as clean text** removes the Markdown and keeps your lines and indents. Link aliases are kept, not their targets.
-- Hidden layers and layer tags are left out. How each kind of Markdown is copied can be changed in settings.
+- Hidden layers, layer tags and hidden comments are left out. How each kind of Markdown is copied can be changed in settings.
 
 ## Panes and tabs
 
@@ -166,4 +180,6 @@ Most tests run inside Obsidian: see `test/obsidian-tests.js` (run with `test/run
 - Mentions: `npm run test:mentions`
 - Heading aliases: `npm run test:aliases`
 - Join lines: `npm run test:join`
+- Wrap text: `npm run test:wrap`
 - Where you left off: `npm run test:leftoff`
+- Line comments: `npm run test:comments`

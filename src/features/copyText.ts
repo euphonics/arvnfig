@@ -13,6 +13,7 @@ import type { EditorView } from "@codemirror/view";
 import { cleanText, closesFence, linkText, openingFence, withMarks, type CleanOptions } from "./cleanText";
 import { bodyStart } from "./pushText";
 import { layerFilter } from "./layers/index";
+import { commentFilter } from "./comments/index";
 import { inCodeOrFrontmatter, regionsOf } from "./regions";
 
 /** What rich text converts, and how. */
@@ -129,7 +130,9 @@ export function pickText(editor: Editor): Picked | null {
   // Hidden layers aren't copied, and neither are layer tags.
   const path = state.field(editorInfoField, false)?.file?.path ?? "";
   const joined = parts.map((p) => p.md).join("\n");
-  const md = layerFilter.apply ? layerFilter.apply(path, joined) : joined;
+  const layered = layerFilter.apply ? layerFilter.apply(path, joined) : joined;
+  // Hidden comments aren't copied either.
+  const md = commentFilter.apply ? commentFilter.apply(state, layered) : layered;
   if (md.trim() === "") return null;
   return { md, whole: selected.length === 0, inline: parts.length === 1 && parts[0].inline };
 }
