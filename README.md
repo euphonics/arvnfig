@@ -170,7 +170,7 @@ npm run release -- 0.1.1  # tag and publish a GitHub release (for BRAT users)
 
 ## Tests
 
-Most tests run inside Obsidian: see `test/obsidian-tests.js` (run with `test/run.ps1`, or `-Only` for some sections). Pure tests run in Node:
+`npm run check` (or `test/check.ps1`) runs everything: type check, the pure tests, a build into the Dev vault and the Obsidian suite. Most tests run inside Obsidian: see `test/obsidian-tests.js` (`test/run.ps1` runs just those, `-Only` for some sections). Pure tests run in Node:
 
 - Find options: `npm run test:find`
 - Clean text: `npm run test:clean`

@@ -12,20 +12,25 @@ wait until the author asks for them (step 4), so tokens go into the features.
 
 1. **Develop** here, in `C:\Users\arunc\Code\arvnfig`.
 2. **Test in the Dev vault** (`C:\Users\arunc\Code\Obsidian Dev Vault\Dev`,
-   CLI `obsidian vault=Dev`): `npm run install-vault`, then run the suite with
-   `test/run.ps1` from PowerShell. It prints only failures, skips and the
-   counts, and warns if the test note wasn't restored. Never test in the
-   Notes vault.
+   CLI `obsidian vault=Dev`). **Use `test/check.ps1` from PowerShell:** one
+   command that type-checks, runs every pure Node test, builds into Dev,
+   reloads Dev and waits until Arvnfig is back (no fixed sleep), then runs the
+   suite. It prints a few lines: failures, skips, counts, CHECK OK/FAILED.
+   `-Only <sections>` limits the Dev suite; `-NoDev` stops after the pure
+   tests. `test/run.ps1` alone runs just the suite (no build or reload); it
+   warns if the test note wasn't restored. Never test in the Notes vault.
    - **While working on a feature, run only its section:**
-     `& test/run.ps1 -Only layers` (several: `-Only find,copy`). Sections:
+     `& test/check.ps1 -Only layers` (several: `-Only find,copy`). Sections:
      `strict`, `tabs`, `sync`, `push`, `panes`, `find`, `copy`, `alias`,
-     `layers`, `threads`, `mentions`, `projects`, `rename`, `join`, `aliases`, `settings`. One section takes about 15–50 seconds; all of them
+     `layers`, `threads`, `mentions`, `projects`, `rename`, `join`, `wrap`,
+     `leftoff`, `comments`, `aliases`, `settings`. One section takes about 15–50 seconds; all of them
      about 3 minutes.
    - **Per feature, run only the sections and outside-Obsidian tests for
      what changed.** The full suite runs only in step 4.
-   - The tests outside Obsidian (`npm run test:clean`, `test:find`,
-     `test:layers`, `test:threads`, `test:mentions`, `test:join`, `test:aliases`, `test:regions`) take seconds: run the one for the code
-     you changed.
+   - The tests outside Obsidian (every `test:*` script in package.json) take
+     seconds; `check.ps1` runs them all, and finds new ones by their name.
+   - The settings tests count features from the plugin's own feature list
+     (`features` on the plugin), so a new feature needs no count changes.
    - A new feature gets its own section: a block wrapped in
      `if (want("name")) { … }` in `test/obsidian-tests.js`, with its name
      added to `SECTIONS` there and in `test/run.ps1`'s comment.
@@ -42,7 +47,7 @@ wait until the author asks for them (step 4), so tokens go into the features.
    tested. Don't commit or push, and don't update the setup doc, the wish
    list or the vault changelog.
 4. **Only when the author asks** ("full suite", "update docs", "wrap up"):
-   run every section once (`& test/run.ps1`), update the setup doc (with its
+   run every section once (`& test/check.ps1`), update the setup doc (with its
    diagrams and history), mark wish list items done, add a vault changelog
    entry, and commit + push to GitHub. The uncommitted changes (`git status`,
    `git diff`) are the record of what this step has to catch up on.

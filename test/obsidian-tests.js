@@ -2722,7 +2722,7 @@
       const tab = app.setting.activeTab;
       const first = tab.containerEl.querySelector(".setting-item:not(.arvnfig-settings-search-row)");
       const rows = [...tab.containerEl.querySelectorAll(".arvnfig-feature")];
-      ok(first?.textContent.startsWith("Features") && rows.length === 18, `settings index: at the top, 18 features: ${rows.length}`);
+      ok(first?.textContent.startsWith("Features") && rows.length === app.plugins.plugins.arvnfig.features.length, `settings index: at the top, every feature: ${rows.length} of ${app.plugins.plugins.arvnfig.features.length}`);
       const names = rows.map((r) => r.querySelector(".setting-item-name").textContent);
       ok(names.includes("Strict headings") && names.includes("Copy as rich text / clean text"), `settings index: names: ${names.join(" | ")}`);
       // Alphabetical: the index, and the sections below it.
@@ -2757,7 +2757,7 @@
         await wait(700);
         if (scroller.scrollTop > 0) moved++;
       }
-      ok(jumps.length === 15 && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
+      ok(jumps.length === app.plugins.plugins.arvnfig.features.filter((f) => f.setting).length && moved === jumps.length, `settings index: every "go to its settings" button scrolls: ${moved} of ${jumps.length}`);
       // Every keyboard button opens Hotkeys with Arvnfig's commands showing.
       const keys = rows.map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector('[aria-label="Set hotkeys for its commands"]')]).filter(([, b]) => b);
       const found = [];
@@ -2773,7 +2773,7 @@
           .filter((e) => e.offsetParent !== null && /^Arvnfig: /.test(e.textContent)).length;
         found.push(`${name}: ${app.setting.activeTab.id} ${shown}`);
       }
-      ok(keys.length === 14 && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
+      ok(keys.length === app.plugins.plugins.arvnfig.features.filter((f) => f.hotkeys).length && found.every((f) => / hotkeys [1-9]/.test(f)), `settings index: hotkey buttons open Hotkeys with the commands: ${found.join("; ")}`);
       app.setting.openTabById("arvnfig");
       await wait(400);
       const text = app.setting.activeTab.containerEl.textContent;

@@ -120,6 +120,8 @@ export default class ArvnfigPlugin extends Plugin {
   projects: ProjectsApi | null = null;
   /** For the test suite. */
   threadsApi: unknown = null;
+  /** For the tests: the settings index, so they count from it. */
+  features = FEATURES;
   /** For the tests. */
   leftOffApi = { fromBrass: (data: unknown) => brassLeftOffSettings(data) };
 
