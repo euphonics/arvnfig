@@ -10,7 +10,8 @@ import { TAG_SOURCE, applyLayers, parseText, type ParsedLayers } from "./parse";
 import { LayerSuggest } from "./suggest";
 import { FolderLayers } from "./folderNames";
 import { insertLayerTags } from "./insert";
-import { LayerStore, type LayerData } from "./store";
+import { LayerStore, setLayerPalette, type LayerData } from "./store";
+import { DARK_COLORS, LIGHT_COLORS, layerPalette, listedColors } from "./palette";
 
 export type { LayerData } from "./store";
 export { DEFAULT_LAYER_OPTIONS, type LayerOptions } from "./editor";
@@ -102,10 +103,19 @@ export function registerLayers(plugin: Plugin, data: () => LayerData, save: () =
     hideInElement(el, open, (name) => isHidden(ctx.sourcePath, name));
   });
 
-  const redraw = () => plugin.app.workspace.iterateAllLeaves((leaf) => {
+  const redrawViews = () => plugin.app.workspace.iterateAllLeaves((leaf) => {
     const v = leaf.view;
     if (v instanceof MarkdownView) (v.editor as unknown as { cm?: EditorView }).cm?.dispatch({ effects: layersChanged.of(null) });
   });
+  // Layer colors stay away from the theme's accent, link, tag and highlight
+  // colors, the thread color and colors listed in settings. Worked out again
+  // when the theme changes or the settings do.
+  const updatePalette = () => {
+    setLayerPalette(layerPalette(document.body.hasClass("theme-light") ? LIGHT_COLORS : DARK_COLORS, [...themeColors(), ...listedColors(options().avoidColors)]));
+  };
+  updatePalette();
+  plugin.registerEvent(plugin.app.workspace.on("css-change", () => { updatePalette(); redrawViews(); refreshPanels(plugin); }));
+  const redraw = () => { updatePalette(); redrawViews(); refreshPanels(plugin); };
   return { store, redraw };
 }
 
@@ -161,4 +171,25 @@ function refreshViews(plugin: Plugin, affects: (path: string) => boolean): void 
     (v.editor as unknown as { cm?: EditorView }).cm?.dispatch({ effects: layersChanged.of(null) });
     (v as unknown as { previewMode?: { rerender(full?: boolean): void } }).previewMode?.rerender(true);
   });
+}
+
+/** The colors the theme (and Arvnfig's thread color) use for text that stands out. */
+function themeColors(): string[] {
+  const vars = ["--interactive-accent", "--text-accent", "--link-color", "--link-external-color", "--link-unresolved-color", "--tag-color", "--text-highlight-bg", "--arvnfig-thread-color", "--color-accent"];
+  const probe = document.body.createSpan();
+  probe.style.display = "none";
+  const out: string[] = [];
+  for (const v of vars) {
+    probe.style.color = "";
+    probe.style.color = `var(${v})`;
+    const c = getComputedStyle(probe).color;
+    if (c) out.push(c);
+  }
+  probe.remove();
+  return out;
+}
+
+/** Redraw the Layers panels, so their color dots follow. */
+function refreshPanels(plugin: Plugin): void {
+  for (const leaf of plugin.app.workspace.getLeavesOfType(LAYERS_VIEW)) (leaf.view as unknown as { draw?: () => void }).draw?.();
 }

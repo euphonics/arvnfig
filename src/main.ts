@@ -30,6 +30,9 @@ import { DEFAULT_THREADS, brassThreadSettings, registerThreads, type ThreadSetti
 import { DEFAULT_LEFT_OFF, DEFAULT_LEFT_OFF_TEXT, brassLeftOffSettings, leftOffProblem, registerLeftOff, type LeftOffSettings } from "./features/leftOff/index";
 import { DEFAULT_COMMENTS, registerComments, type CommentGuard, type CommentSettings } from "./features/comments/index";
 import { cleanMarker } from "./features/comments/text";
+import { registerNotePane } from "./features/notePane";
+import { registerFindInFolder } from "./features/findInFolder";
+import { DEFAULT_CURSOR_MARGIN, registerCursorMargin, type CursorMarginSettings } from "./features/cursorMargin";
 import type { FindOptions } from "./features/findText";
 
 /** Next mention is paused (user, 2026-12-07): threads do what it can't. Its code stays; true brings back its commands and settings. */
@@ -71,6 +74,8 @@ interface ArvnfigSettings {
   projects: ProjectSettings;
   /** Line comments: text after a marker is faded. */
   comments: CommentSettings;
+  /** Keep the cursor clear of the bottom edge and the status bar. */
+  cursorMargin: CursorMarginSettings;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -102,6 +107,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   leftOff: DEFAULT_LEFT_OFF,
   projects: DEFAULT_PROJECTS,
   comments: DEFAULT_COMMENTS,
+  cursorMargin: DEFAULT_CURSOR_MARGIN,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -148,8 +154,16 @@ export default class ArvnfigPlugin extends Plugin {
     this.threadsApi = { ...threads, fromBrass: (data: unknown) => brassThreadSettings(data) };
     void this.threadsFromBrass();
     registerLeftOff(this, () => this.settings.leftOff);
-    this.restyleComments = registerComments(this, () => this.settings.comments).restyle;
+    const comments = registerComments(this, () => this.settings.comments);
+    this.restyleComments = comments.restyle;
+    registerNotePane(this, {
+      comments: { enabled: () => this.settings.comments.enabled, stateOf: comments.stateOf, toggle: comments.toggle },
+      aliasProperty: () => this.settings.headingAliases.property,
+      projectOf: (path) => { const p = projectFor(this.projects?.all() ?? this.settings.projects.list, path); return p ? cleanFolder(p.folder) || null : null; },
+    });
     void this.leftOffFromBrass();
+    registerFindInFolder(this);
+    registerCursorMargin(this, () => this.settings.cursorMargin);
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -239,6 +253,7 @@ export default class ArvnfigPlugin extends Plugin {
       layerNotes: data.layerNotes ?? {},
       threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
       leftOff: { ...DEFAULT_LEFT_OFF, ...(data.leftOff ?? {}) },
+      cursorMargin: { ...DEFAULT_CURSOR_MARGIN, ...(data.cursorMargin ?? {}) },
       comments: { ...DEFAULT_COMMENTS, ...(data.comments ?? {}), marker: cleanMarker(data.comments?.marker), property: (data.comments?.property ?? "").trim() || DEFAULT_COMMENTS.property },
       joinLines: { ...DEFAULT_JOIN, ...(data.joinLines ?? {}) },
       wraps: cleanWrappers(data.wraps),
@@ -267,10 +282,13 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Headings to aliases", desc: "A note's headings become its aliases; picking one in the [[ suggestions links the heading.", setting: "Headings to aliases", hotkeys: "aliases" },
   { name: "Where you left off", desc: "Mark where you stopped with a dated marker line; opening the note goes back there.", setting: "Go to the marker when a note opens", hotkeys: "Anchor" },
   { name: "Line comments", desc: "Text after // (or a marker you choose) is faded, or hidden in notes that turn comments off, so notes (yours or an AI's) stay out of the way.", setting: "Line comments", hotkeys: "comments" },
+  { name: "Arvnfig pane", desc: "A sidebar pane with the current note's own switches: show comments, heading aliases, and its project.", hotkeys: "Arvnfig pane" },
+  { name: "Keep the cursor clear of the bottom", desc: "While you type, the line you're on stays a few lines above the bottom edge and the status bar.", setting: "Keep the cursor clear of the bottom" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
   { name: "Even out panes", desc: "Snap the panes in a window to an even split.", hotkeys: "Arvnfig: Even out" },
+  { name: "Find and replace in a folder", desc: "A panel to find and replace across a folder or the whole vault, with the find bar's options and a checkbox for each match.", hotkeys: "Find and replace in this folder" },
   { name: "Find options", desc: "Match case, whole word, regex, find in selection and preserve case in Obsidian's find bar.", setting: "Find and replace" },
   { name: "Layers", desc: "Wrap text in [= name]…[/=], then show or hide layers and groups of them from the Layers panel.", setting: "Layers", hotkeys: "layer" },
   { name: "Threads", desc: "Tag places with [&name] to tie them together across notes; click the 🧵 to go to the next place, or see them all in the Threads panel.", setting: "Enable threads", hotkeys: "thread" },
@@ -438,8 +456,12 @@ class ArvnfigSettingTab extends PluginSettingTab {
     const saveLook = async () => { await save(); this.plugin.redrawLayers?.(); };
     new Setting(containerEl)
       .setName("Color each layer")
-      .setDesc("Each layer's text gets its own color in the editor. New layers get the next color in turn; change one with the dot beside it in the Layers panel, where the ⋯ menu also has bold, italic and underline. Not in reading view.")
+      .setDesc("Each layer's text gets its own color in the editor. New layers get the next color in turn, from colors that don't clash with the theme (below); change one with the dot beside it in the Layers panel, where the ⋯ menu also has bold, italic and underline. Not in reading view.")
       .addToggle((t) => t.setValue(lo.colors).onChange(async (v) => { lo.colors = v; await saveLook(); }));
+    new Setting(containerEl)
+      .setName("Colors for layers to stay away from")
+      .setDesc("New layers get Arvnfig's own colors, skipping any that look too close to the theme's accent, link, tag and highlight colors and the thread color (checked again when the theme changes). List more colors to skip here, separated by commas: #ff0000, rgb(0, 128, 255). Colors you picked for a layer stay.")
+      .addText((t) => t.setPlaceholder("#ff0000, #00aa00").setValue(lo.avoidColors).onChange(async (v) => { lo.avoidColors = v; await saveLook(); }));
     new Setting(containerEl)
       .setName("Mark where layers end")
       .setDesc("In Live Preview, where a layer's tags are hidden, a small marker shows at its end. Click it to show the tags. A layer of only spaces or line breaks always gets the marker, so it can't go unseen.")
@@ -456,11 +478,24 @@ class ArvnfigSettingTab extends PluginSettingTab {
     this.threadSettings(containerEl, save);
     this.leftOffSettings(containerEl, save);
     this.commentSettings(containerEl, save);
+    this.cursorMarginSettings(containerEl, save);
     this.projectSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
     this.sortSections(index);
     this.featureIndex(index);
     this.searchBox(searchEl, index);
+  }
+
+  private cursorMarginSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const m = this.plugin.settings.cursorMargin;
+    new Setting(containerEl).setName("Keep the cursor clear of the bottom").setHeading();
+    new Setting(containerEl)
+      .setName("Keep the cursor above the bottom edge")
+      .setDesc("When typing or moving the cursor scrolls the note, the cursor stops this many lines above the bottom, and above the status bar where it sits over the note. Like VS Code's cursor surrounding lines.")
+      .addToggle((t) => t.setValue(m.enabled).onChange(async (v) => { m.enabled = v; await save(); }));
+    new Setting(containerEl)
+      .setName("Lines to keep below the cursor")
+      .addSlider((sl) => sl.setLimits(0, 10, 1).setValue(m.lines).setDynamicTooltip().onChange(async (v) => { m.lines = v; await save(); }));
   }
 
   private commentSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
@@ -488,8 +523,12 @@ class ArvnfigSettingTab extends PluginSettingTab {
       .setDesc("true shows the note's comments, false hides them.")
       .addText((t) => t.setPlaceholder("show_arvnfig_comments").setValue(c.property).onChange(async (v) => { c.property = v.trim() || "show_arvnfig_comments"; await apply(); }));
     new Setting(containerEl)
-      .setName("Mark where comments are hidden")
-      .setDesc("A small mark where a hidden comment is, in the editor. Click it to see the comment. A comment on a line of its own takes the line, so its mark sits at the start of the next line.")
+      .setName("Show an icon where comment lines are hidden")
+      .setDesc("Hidden lines that are only a comment leave a small icon in the margin between the lines around them; several such lines in a row share one icon. Click it to see the comment.")
+      .addToggle((t) => t.setValue(c.hiddenLineIcon).onChange(async (v) => { c.hiddenLineIcon = v; await apply(); }));
+    new Setting(containerEl)
+      .setName("Mark where comments after text are hidden")
+      .setDesc("A small mark where a hidden comment after some text is, in the editor. Click it to see the comment. The mark's text is used for the line icon too.")
       .addToggle((t) => t.setValue(c.hiddenMark).onChange(async (v) => { c.hiddenMark = v; await apply(); }))
       .addText((t) => t.setPlaceholder("💬").setValue(c.hiddenMarkText).onChange(async (v) => { c.hiddenMarkText = v.trim() || "💬"; await apply(); }));
     new Setting(containerEl)

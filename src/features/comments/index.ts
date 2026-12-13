@@ -26,8 +26,10 @@ export interface CommentSettings {
   property: string;
   /** Notes without the property show their comments. */
   showByDefault: boolean;
-  /** Leave a small mark where a comment is hidden. */
+  /** Leave a small mark where a comment after text is hidden. */
   hiddenMark: boolean;
+  /** One icon between the lines where comment lines are hidden. */
+  hiddenLineIcon: boolean;
   hiddenMarkText: string;
   /** An edit that would remove hidden comments. */
   guard: CommentGuard;
@@ -40,6 +42,7 @@ export const DEFAULT_COMMENTS: CommentSettings = {
   property: DEFAULT_COMMENT_PROPERTY,
   showByDefault: true,
   hiddenMark: false,
+  hiddenLineIcon: true,
   hiddenMarkText: "💬",
   guard: "ask",
 };
@@ -73,6 +76,9 @@ const confirmed = Annotation.define<boolean>();
 const CSS = `
 .arvnfig-comment { opacity: var(--arvnfig-comment-opacity, 0.5); }
 .arvnfig-comment-hidden-mark { font-size: 0.75em; opacity: 0.6; vertical-align: super; cursor: pointer; padding: 0 1px; }
+.arvnfig-comment-lines { height: 0; position: relative; overflow: visible; }
+.arvnfig-comment-lines-icon { position: absolute; left: -1.6em; top: -0.6em; font-size: 0.7em; line-height: 1; opacity: 0.55; cursor: pointer; user-select: none; }
+.arvnfig-comment-lines-icon:hover { opacity: 1; }
 `;
 
 const fade = Decoration.mark({ class: "arvnfig-comment" });
@@ -93,6 +99,26 @@ class HiddenMark extends WidgetType {
     });
     return el;
   }
+  ignoreEvent(): boolean { return false; }
+}
+
+/** Where hidden comment lines are: a line of no height with an icon in the margin. Click it to see the first one. */
+class HiddenLines extends WidgetType {
+  constructor(readonly text: string, readonly at: number, readonly count: number) { super(); }
+  eq(o: HiddenLines): boolean { return o.text === this.text && o.at === this.at && o.count === this.count; }
+  toDOM(view: EditorView): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "arvnfig-comment-lines";
+    const icon = el.createSpan({ cls: "arvnfig-comment-lines-icon", text: this.text });
+    icon.setAttr("aria-label", `${this.count} hidden comment line${this.count === 1 ? "" : "s"}: click to see ${this.count === 1 ? "it" : "the first"}`);
+    icon.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: this.at } });
+      view.focus();
+    });
+    return el;
+  }
+  get estimatedHeight(): number { return 0; }
   ignoreEvent(): boolean { return false; }
 }
 
@@ -177,13 +203,32 @@ export function commentsExtension(settings: () => CommentSettings, onUpdate: (vi
     const s = settings();
     const hidden = isHiddenData(data, s);
     const out: Range<Decoration>[] = [];
+    const doc = state.doc;
+    // A run of whole-line comments on lines next to each other, all hidden: one icon for the run.
+    let run: { first: CommentRange; last: CommentRange; lastLine: number; count: number } | null = null;
+    const endRun = () => {
+      if (!run) return;
+      const from = doc.lineAt(run.first.at).from;
+      out.push(Decoration.replace({ widget: new HiddenLines(s.hiddenMarkText || "💬", run.first.at, run.count), block: true }).range(from, run.last.to));
+      run = null;
+    };
     for (const c of data.list) {
+      const lineHidden = hidden && c.whole && s.hiddenLineIcon && !revealed(state, c);
+      if (lineHidden) {
+        const n = doc.lineAt(c.at).number;
+        if (run && n === run.lastLine + 1) { run.last = c; run.lastLine = n; run.count++; continue; }
+        endRun();
+        run = { first: c, last: c, lastLine: n, count: 1 };
+        continue;
+      }
+      endRun();
       if (hidden && !revealed(state, c)) {
         const [a, b] = hiddenRange(state.doc, c);
         if (b <= a) continue;
         out.push((s.hiddenMark ? Decoration.replace({ widget: new HiddenMark(s.hiddenMarkText || "💬", c.at) }) : hide).range(a, b));
       } else if (c.to > c.at) out.push(fade.range(c.at, c.to));
     }
+    endRun();
     return Decoration.set(out, true);
   };
 
@@ -343,6 +388,10 @@ export interface CommentsApi {
   restyle: () => void;
   /** Whether the note in this editor hides its comments. */
   hiddenIn: (state: EditorState) => boolean;
+  /** A note's comments: shown or not, and how many (null when no editor has it open). */
+  stateOf: (file: TFile) => { shown: boolean; count: number | null };
+  /** Switch a note's property. */
+  toggle: (file: TFile) => Promise<void>;
 }
 
 export function registerComments(plugin: Plugin, settings: () => CommentSettings): CommentsApi {
@@ -468,8 +517,7 @@ export function registerComments(plugin: Plugin, settings: () => CommentSettings
 
   const toggle = async (file: TFile) => {
     const s = settings();
-    const cm = activeView()?.file === file ? activeCm() : null;
-    const shownNow = cm ? !hiddenIn(cm.state) : !hiddenForFlag(propertyFlag(app.metadataCache.getFileCache(file)?.frontmatter?.[s.property]));
+    const shownNow = stateOf(file).shown;
     await app.fileManager.processFrontMatter(file, (fm) => { fm[s.property] = !shownNow; });
     new Notice(shownNow ? "Comments hidden in this note." : "Comments shown in this note.", 1500);
   };
@@ -491,5 +539,15 @@ export function registerComments(plugin: Plugin, settings: () => CommentSettings
     rerender();
     scheduleStatus();
   };
-  return { restyle, hiddenIn };
+  const stateOf = (file: TFile) => {
+    let cm: EditorView | null = null;
+    app.workspace.iterateAllLeaves((leaf) => {
+      const v = leaf.view;
+      if (!cm && v instanceof MarkdownView && v.file === file) cm = (v.editor as unknown as { cm?: EditorView }).cm ?? null;
+    });
+    const data = (cm as EditorView | null)?.state.field(built.field, false);
+    if (data) return { shown: !isHiddenData(data, settings()), count: data.list.length };
+    return { shown: !hiddenForFlag(propertyFlag(app.metadataCache.getFileCache(file)?.frontmatter?.[settings().property])), count: null };
+  };
+  return { restyle, hiddenIn, stateOf, toggle };
 }

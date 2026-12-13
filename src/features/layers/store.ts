@@ -47,8 +47,14 @@ export function folderLabel(key: string): string {
   return key === "/" ? "the vault's top folder" : key.slice(0, -1).split("/").pop() ?? key;
 }
 
-/** Colors new layers get, in turn, from the theme's own colors. */
-export const LAYER_PALETTE = ["blue", "green", "orange", "purple", "cyan", "pink", "yellow", "red"].map((c) => `var(--color-${c})`);
+/**
+ * Colors new layers get, in turn. Set at startup and when the theme changes
+ * (see palette.ts); until then, the theme's own colors.
+ */
+export let LAYER_PALETTE: string[] = ["blue", "green", "orange", "purple", "cyan", "pink", "yellow", "red"].map((c) => `var(--color-${c})`);
+export function setLayerPalette(colors: readonly string[]): void {
+  if (colors.length > 0) LAYER_PALETTE = [...colors];
+}
 
 /**
  * Each layer's color: the one you picked, or the next palette color that no

@@ -173,3 +173,22 @@ export function replacementFor(m: Match, template: string, o: FindOptions): stri
   // \U and the like are more specific, so they win.
   return o.preserveCase && !changesCase ? preserveCase(m.groups[0] ?? "", text) : text;
 }
+
+/**
+ * Replace the chosen matches in some text, for find and replace across
+ * notes. `chosen` gets each match (with its text) and its index; matches it
+ * turns down stay. Returns the new text and how many were replaced.
+ */
+export function replaceChosen(doc: Text, query: string, template: string, o: FindOptions, chosen: (m: Match, i: number) => boolean): { text: string; count: number } {
+  const text = doc.toString();
+  let out = "";
+  let at = 0;
+  let count = 0;
+  findMatches(doc, query, o).forEach((m, i) => {
+    if (!chosen(m, i)) return;
+    out += text.slice(at, m.from) + replacementFor(m, template, o);
+    at = m.to;
+    count++;
+  });
+  return { text: out + text.slice(at), count };
+}

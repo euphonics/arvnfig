@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "wrap", "leftoff", "comments", "aliases", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "wrap", "leftoff", "comments", "pane", "folderfind", "margin", "aliases", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -2568,6 +2568,20 @@
       const shownLines = lineText().join("|");
       ok(!shownLines.includes("model note") && !shownLines.includes("whole model line") && shownLines.includes("First line") && shownLines.includes("Second line"), `comments hidden: left out of the editor: ${shownLines}`);
       ok(!lineText().some((t) => t === ""), `comments hidden: a whole-line comment leaves no blank line: ${JSON.stringify(lineText())}`);
+      const icons = () => cm.contentDOM.querySelectorAll(".arvnfig-comment-lines-icon").length;
+      ok(icons() === 1, `comments hidden: an icon marks the hidden line: ${icons()}`);
+      cm.dispatch({ changes: { from: doc().indexOf("Second line"), insert: "// another\n// and another\n" } });
+      await wait(200);
+      ok(icons() === 1 && !lineText().join("|").includes("another"), `comments hidden: lines in a row share one icon: ${icons()}`);
+      cm.dispatch({ changes: { from: doc().indexOf("Third"), insert: "// apart\n" } });
+      await wait(200);
+      ok(icons() === 2, `comments hidden: a run elsewhere gets its own icon: ${icons()}`);
+      const iconEl = cm.contentDOM.querySelector(".arvnfig-comment-lines-icon");
+      iconEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await wait(200);
+      ok(lineText().join("|").includes("// whole model line"), "comments hidden: clicking the icon shows the first comment");
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: hiddenText }, selection: { anchor: hiddenText.length } });
+      await wait(200);
       // The cursor on the line shows it.
       cm.dispatch({ selection: { anchor: doc().indexOf("First line") } });
       await wait(150);
@@ -2651,6 +2665,154 @@
       if (file) await app.vault.delete(file);
       cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved } });
       app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
+  if (want("pane")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const p = "Arvnfig Pane Test.md";
+    let file = null;
+    let noteLeaf = null;
+    try {
+      file = app.vault.getAbstractFileByPath(p) ?? await app.vault.create(p, "");
+      await app.vault.modify(file, "Body // a note\n");
+      noteLeaf = app.workspace.getLeaf("tab");
+      await noteLeaf.openFile(file);
+      app.workspace.setActiveLeaf(noteLeaf, { focus: true });
+      await wait(300);
+      app.commands.executeCommandById("arvnfig:open-note-pane");
+      await wait(500);
+      const pane = () => app.workspace.getLeavesOfType("arvnfig-note")[0]?.view;
+      const rows = () => [...(pane()?.contentEl.querySelectorAll(".setting-item") ?? [])];
+      const row = (name) => rows().find((r) => r.querySelector(".setting-item-name")?.textContent === name);
+      ok(pane() && pane().contentEl.querySelector("h4")?.textContent === "Arvnfig Pane Test", `pane: shows the current note: ${pane()?.contentEl.querySelector("h4")?.textContent}`);
+      ok(row("Show comments") && row("Heading aliases") && row("Project"), `pane: lists the note's switches: ${rows().map((r) => r.querySelector(".setting-item-name")?.textContent).join(", ")}`);
+      ok(/1 line comment/.test(row("Show comments")?.textContent ?? ""), `pane: counts the comments: ${row("Show comments")?.textContent}`);
+      // Switching comments off writes the property.
+      row("Show comments").querySelector(".checkbox-container").click();
+      for (let i = 0; i < 30 && !(await app.vault.read(file)).includes("show_arvnfig_comments: false"); i++) await wait(100);
+      ok((await app.vault.read(file)).includes("show_arvnfig_comments: false"), "pane: Show comments off writes the property");
+      await wait(400);
+      ok(row("Show comments")?.querySelector(".checkbox-container")?.classList.contains("is-enabled") === false, "pane: the switch shows it off after the redraw");
+      // Heading aliases on writes its property.
+      const aprop = plugin().settings.headingAliases.property;
+      row("Heading aliases").querySelector(".checkbox-container").click();
+      for (let i = 0; i < 30 && !(await app.vault.read(file)).includes(`${aprop}: true`); i++) await wait(100);
+      ok((await app.vault.read(file)).includes(`${aprop}: true`), "pane: Heading aliases on writes its property");
+      ok(/None/.test(row("Project")?.textContent ?? ""), `pane: no project: ${row("Project")?.textContent}`);
+    } catch (e) {
+      ok(false, `pane: ERROR ${e.message}`);
+    } finally {
+      app.workspace.getLeavesOfType("arvnfig-note").forEach((l) => l.detach());
+      noteLeaf?.detach();
+      if (file) await app.vault.delete(file);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
+  if (want("folderfind")) {
+    const dir = "Arvnfig Folder Find Test";
+    const made = [];
+    try {
+      if (!app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir);
+      made.push(await app.vault.create(`${dir}/A.md`, "The Cat sat.\ncat and cat"));
+      made.push(await app.vault.create(`${dir}/B.md`, "no felines\nconcatenate"));
+      made.push(await app.vault.create(`${dir}/Sub/C.md`.replace("/Sub", ""), "CAT"));
+      const outside = await app.vault.create("Arvnfig Folder Find Outside.md", "cat outside");
+      made.push(outside);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      const aLeaf = app.workspace.getLeaf("tab");
+      await aLeaf.openFile(made[0]);
+      app.workspace.setActiveLeaf(aLeaf, { focus: true });
+      await wait(200);
+      app.commands.executeCommandById("arvnfig:find-in-folder");
+      await wait(600);
+      const view = app.workspace.getLeavesOfType("arvnfig-find-in-folder")[0]?.view;
+      ok(view && view.pathInput.value === dir, `folder find: starts in the note's folder: ${view?.pathInput.value}`);
+      const type = async (input, text) => { input.value = text; input.dispatchEvent(new Event("input")); };
+      await type(view.findInput, "cat");
+      await view.searchNow();
+      const count = () => view.results.reduce((a, n) => a + n.hits.length, 0);
+      ok(count() === 5 && view.results.length === 3, `folder find: finds in the folder only, any case: ${count()} in ${view.results.length}`);
+      view.contentEl.querySelector('[data-option="wholeWord"]').click();
+      await view.searching;
+      ok(count() === 4, `folder find: whole word leaves out concatenate: ${count()}`);
+      view.contentEl.querySelector('[data-option="matchCase"]').click();
+      await view.searching;
+      ok(count() === 2, `folder find: match case: ${count()}`);
+      view.contentEl.querySelector('[data-option="matchCase"]').click();
+      await view.searching;
+      // Uncheck one match, replace the rest with preserve case.
+      await type(view.replaceInput, "dog");
+      view.contentEl.querySelector('[data-option="preserveCase"]').click();
+      const firstHit = view.contentEl.querySelector(".arvnfig-find-hit input");
+      firstHit.click();
+      ok(view.chosen().matches === 3, `folder find: an unchecked match isn't counted: ${view.chosen().matches}`);
+      view.contentEl.querySelector(".arvnfig-find-row.is-actions button").click();
+      await wait(300);
+      const modal = document.querySelector(".modal.arvnfig-find-confirm");
+      const go = modal?.querySelector("button.mod-warning");
+      ok(modal && /impacting 2 files\. Are you sure\?/.test(modal.textContent) && go.disabled, `folder find: the confirm box asks, Replace off: ${modal?.textContent}`);
+      const input = modal.querySelector("input");
+      input.value = "no"; input.dispatchEvent(new Event("input"));
+      ok(go.disabled, "folder find: anything but yes keeps Replace off");
+      input.value = "yes"; input.dispatchEvent(new Event("input"));
+      ok(!go.disabled, "folder find: typing yes turns Replace on");
+      go.click();
+      for (let i = 0; i < 30 && !(await app.vault.read(made[0])).includes("dog"); i++) await wait(100);
+      await wait(300);
+      const a = await app.vault.read(made[0]);
+      const c = await app.vault.read(made[2]);
+      ok(a === "The Cat sat.\ndog and dog" && c === "DOG", `folder find: replaced the checked matches, case kept: ${JSON.stringify(a)} ${JSON.stringify(c)}`);
+      ok((await app.vault.read(outside)) === "cat outside", "folder find: notes outside the folder aren't touched");
+      aLeaf.detach();
+    } catch (e) {
+      ok(false, `folder find: ERROR ${e.message}`);
+    } finally {
+      app.workspace.getLeavesOfType("arvnfig-find-in-folder").forEach((l) => l.detach());
+      document.querySelectorAll(".modal.arvnfig-find-confirm .mod-cancel").forEach((b) => b.click());
+      for (const f of made) if (app.vault.getAbstractFileByPath(f.path)) await app.vault.delete(f);
+      const d = app.vault.getAbstractFileByPath(dir);
+      if (d) await app.vault.delete(d, true);
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+  }
+
+  if (want("margin")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    const savedM = { ...plugin().settings.cursorMargin };
+    try {
+      Object.assign(plugin().settings.cursorMargin, { enabled: true, lines: 3 });
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      const text = Array.from({ length: 300 }, (_, i) => `Line ${i + 1}`).join("\n");
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, selection: { anchor: 0 }, scrollIntoView: true });
+      await wait(200);
+      const bar = document.querySelector(".status-bar").getBoundingClientRect();
+      const box = cm.scrollDOM.getBoundingClientRect();
+      const bottom = Math.min(box.bottom, bar.left < box.right && bar.right > box.left ? bar.top : Infinity);
+      const gap = () => bottom - cm.coordsAtPos(cm.state.selection.main.head).bottom;
+      const lh = cm.defaultLineHeight;
+      // Move down past the bottom: the editor scrolls, keeping 3 lines.
+      const target = cm.state.doc.line(120).to;
+      cm.dispatch({ selection: { anchor: target }, scrollIntoView: true });
+      await wait(250);
+      ok(gap() >= 3 * lh - 2, `margin: 3 lines kept below the cursor: ${gap().toFixed(0)}px, line ${lh.toFixed(0)}px`);
+      // The last line too.
+      cm.dispatch({ selection: { anchor: cm.state.doc.length }, scrollIntoView: true });
+      await wait(250);
+      ok(gap() >= 0, `margin: the last line clears the status bar: ${gap().toFixed(0)}px`);
+      plugin().settings.cursorMargin.enabled = false;
+      cm.dispatch({ selection: { anchor: 0 }, scrollIntoView: true });
+      await wait(150);
+      cm.dispatch({ selection: { anchor: target }, scrollIntoView: true });
+      await wait(250);
+      ok(gap() < 3 * lh - 2, `margin: off, the cursor can go to the edge: ${gap().toFixed(0)}px`);
+    } catch (e) {
+      ok(false, `margin: ERROR ${e.message}`);
+    } finally {
+      Object.assign(plugin().settings.cursorMargin, savedM);
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
     }
   }
 

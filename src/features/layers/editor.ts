@@ -21,10 +21,12 @@ export interface LayerOptions {
   markerText: string;
   /** Typing the ] of an opening tag adds the closing tag. */
   autoClose: boolean;
+  /** More colors new layers stay away from, besides the theme's and the thread color. */
+  avoidColors: string;
 }
 
 /** 📑 (bookmark tabs): in emoji fonts since 2010, so nearly every device has it. */
-export const DEFAULT_LAYER_OPTIONS: LayerOptions = { colors: true, marker: true, markerText: "📑", autoClose: true };
+export const DEFAULT_LAYER_OPTIONS: LayerOptions = { colors: true, marker: true, markerText: "📑", autoClose: true, avoidColors: "" };
 
 /** Tells the editor that layers were shown or hidden, or their look changed. */
 export const layersChanged = StateEffect.define<null>();

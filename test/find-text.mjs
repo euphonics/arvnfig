@@ -1,6 +1,6 @@
 // Tests for src/features/findText.ts. Run with: npm run test:find
 import { Text } from "@codemirror/state";
-import { findMatches, replacementFor, preserveCase, spansLines } from "../.test-build/findText.js";
+import { findMatches, replacementFor, preserveCase, spansLines, replaceChosen } from "../.test-build/findText.js";
 
 const r = String.raw;
 let failed = 0;
@@ -115,6 +115,17 @@ for (let n = 0; n < 20000; n++) {
   const rb = s.split("\n").map((l) => l.replace(new RegExp(rq, flags), "<$1$&>")).join("\n");
   if (ra !== rb) { eq(`random regex ${JSON.stringify([s, rq, matchCase])}`, ra, rb); break; }
   passed += 2;
+}
+
+// Replacing chosen matches (find and replace across notes)
+{
+  const s = "cat Cat\ncat";
+  eq("chosen: all", replaceChosen(doc(s), "cat", "dog", O(), () => true), { text: "dog dog\ndog", count: 3 });
+  eq("chosen: skip the second", replaceChosen(doc(s), "cat", "dog", O(), (m, i) => i !== 1), { text: "dog Cat\ndog", count: 2 });
+  eq("chosen: none", replaceChosen(doc(s), "cat", "dog", O(), () => false), { text: s, count: 0 });
+  eq("chosen: preserve case", replaceChosen(doc(s), "cat", "dog", O({ preserveCase: true }), () => true), { text: "dog Dog\ndog", count: 3 });
+  eq("chosen: regex groups", replaceChosen(doc("a1 b2"), r`(\w)(\d)`, "$2$1", O(re), () => true), { text: "1a 2b", count: 2 });
+  eq("chosen: by position", replaceChosen(doc(s), "cat", "x", O(), (m) => m.from === 8), { text: "cat Cat\nx", count: 1 });
 }
 
 console.log(`${passed} passed, ${failed} failed`);

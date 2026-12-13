@@ -16,7 +16,7 @@ My text. [= layer1]Part of layer 1, [= layer2]and layer 2[/=], back to layer 1. 
 
 - **Tags:** `[= name]` opens a layer and `[/=]` closes it. The older `[l name]` and `[/l]` still work, and both kinds can be mixed. Names can be anything, spaces included. A layer can appear any number of times in a note, and layers can be inside other layers.
 - **Typing help:** typing `[=` lists the note's layers, or offers **New layer**. When the note shares its layers with its folder, the layers of the folder's other notes are listed too. **New layer** in the panel (or the **Insert a new layer** command) puts `[= ]` and `[/=]` at the cursor, or around the selection, ready for the name; typing `]` after the name steps over the one already there. Typing the `]` of an opening tag adds the closing tag, with the cursor between them.
-- **Colors and styles:** each shown layer has its own color in the editor. In the panel you can pick another color or make a layer bold, italic or underlined.
+- **Colors and styles:** each shown layer has its own color in the editor. New layers get colors that stay clear of the theme's accent, link, tag and highlight colors and the thread color, worked out again when the theme changes; add your own colors to avoid in settings. In the panel you can pick another color or make a layer bold, italic or underlined.
 - **End marker:** in Live Preview, where tags are hidden, a small 📑 marks where a layer ends. Click it to show the tags.
 - **In the editor:** hidden layers fold away. Put the cursor on a hidden layer and it shows faded, with its tags. The tags of shown layers appear while the cursor is in the layer. A tag without a partner gets a red underline.
 - **Layers panel** (ribbon icon or **Open layers panel**):
@@ -87,9 +87,13 @@ From `//` (or a marker you choose) to the end of the line is a comment, drawn fa
 
 Each note can hide its comments with the property `show_arvnfig_comments: false`. Set it with **Show or hide comments in this note**, or click the 💬 count in the status bar. Notes without the property follow a setting.
 
-- **Hidden comments** are left out of the editor, reading view and the copy commands. A line that's only a comment collapses away. Put the cursor on the line to see its comment.
+- **Hidden comments** are left out of the editor, reading view and the copy commands. A line that's only a comment collapses away, leaving a small 💬 in the left margin (one for lines in a row). Put the cursor on the line to see its comment.
 - **Edits that would change a hidden comment** (typing or pasting over a selection, deleting, find and replace) ask first and list the comments; or block them, or allow them (setting).
 - **For AI tools:** a model can keep its notes on `//` lines in a note with `show_arvnfig_comments: false`. The notes stay in the file for the model, out of your way while you write.
+
+### Arvnfig pane
+
+**Open the Arvnfig pane for this note** (command or ribbon icon) shows switches for the note you're in: **Show comments** (with the count), **Heading aliases**, and its **Project** (use this folder, choose one, or stop using it). The switches write the note's properties.
 
 ## Editing commands
 
@@ -110,6 +114,18 @@ Adds VS Code-style buttons to Obsidian's own find and replace bar:
 - **Preserve case:** replacing `john` with `mary` turns `JOHN` into `MARY` and `John` into `Mary`, word by word when the word counts match.
 - **Find in selection** shades the searched text and keeps the count, highlights and replace inside it. Opening the bar with several lines selected turns it on by itself.
 - Replace all is one undo step.
+
+### Find and replace in a folder
+
+**Find and replace in this folder** opens a sidebar panel with the same options as the find bar (match case, whole word, regex, preserve case). **In** starts on the current note's folder; empty means the whole vault. Results are grouped by note, each match with a checkbox and its replacement shown; click one to open it.
+
+- **Replace** changes only the checked matches, after you type `yes` to "This is a destructive change impacting X files. Are you sure?". There's no undo.
+- A note changed since the search keeps any match that no longer lines up.
+- Strict headings and the hidden-comment guard don't check these replacements.
+
+### Keep the cursor clear of the bottom
+
+When typing or moving the cursor scrolls the note, the cursor stays some lines (3 by default, 0–10) above the bottom, measured from the top of the status bar where it covers the note. Setting, on by default.
 
 ### Push selection to the bottom
 
@@ -183,3 +199,4 @@ npm run release -- 0.1.1  # tag and publish a GitHub release (for BRAT users)
 - Wrap text: `npm run test:wrap`
 - Where you left off: `npm run test:leftoff`
 - Line comments: `npm run test:comments`
+- Layer colors: `npm run test:palette`
