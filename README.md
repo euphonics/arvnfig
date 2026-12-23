@@ -87,7 +87,7 @@ From `//` (or a marker you choose) to the end of the line is a comment, drawn fa
 
 Each note can hide its comments with the property `show_arvnfig_comments: false`. Set it with **Show or hide comments in this note**, or click the 💬 count in the status bar. Notes without the property follow a setting.
 
-- **Hidden comments** are left out of the editor, reading view and the copy commands. A line that's only a comment collapses away, leaving a small 💬 in the left margin (one for lines in a row). Put the cursor on the line to see its comment.
+- **Hidden comments** are left out of the editor, reading view and the copy commands. A line that's only a comment collapses away, leaving a small 💬 in the left margin (one for lines in a row). Put the cursor on the line to see its comment. A hidden comment also shows while the find bar is on a match inside it.
 - **Edits that would change a hidden comment** (typing or pasting over a selection, deleting, find and replace) ask first and list the comments; or block them, or allow them (setting).
 - **For AI tools:** a model can keep its notes on `//` lines in a note with `show_arvnfig_comments: false`. The notes stay in the file for the model, out of your way while you write.
 
@@ -126,6 +126,10 @@ Adds VS Code-style buttons to Obsidian's own find and replace bar:
 ### Keep the cursor clear of the bottom
 
 When typing or moving the cursor scrolls the note, the cursor stays some lines (3 by default, 0–10) above the bottom, measured from the top of the status bar where it covers the note. Setting, on by default.
+
+### Paste encoded images as pictures
+
+Some apps, like Microsoft Teams, copy an image as a long run of text (`data:image/png;base64,…`). Pasting one saves the image in your attachment folder and embeds it, with any text copied alongside. Not in code or the properties. Setting, on by default.
 
 ### Push selection to the bottom
 
@@ -200,3 +204,4 @@ npm run release -- 0.1.1  # tag and publish a GitHub release (for BRAT users)
 - Where you left off: `npm run test:leftoff`
 - Line comments: `npm run test:comments`
 - Layer colors: `npm run test:palette`
+- Paste encoded images: `npm run test:paste`

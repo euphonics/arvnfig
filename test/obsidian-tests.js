@@ -29,7 +29,7 @@
   const ok = (c, name) => out.push(`${c ? "PASS" : "FAIL"} ${name}`);
   // Run some sections only: set window.__arvnOnly to names separated by commas
   // before eval (test/run.ps1 -Only does this). Unset or empty: every section.
-  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "wrap", "leftoff", "comments", "pane", "folderfind", "margin", "aliases", "settings"];
+  const SECTIONS = ["strict", "tabs", "sync", "push", "panes", "find", "copy", "alias", "layers", "threads", /* "mentions" (paused), */ "projects", "rename", "join", "wrap", "leftoff", "comments", "pane", "folderfind", "margin", "pasteimg", "aliases", "settings"];
   const only = String(window.__arvnOnly ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   window.__arvnOnly = null;
   const unknown = only.filter((x) => !SECTIONS.includes(x));
@@ -2586,6 +2586,39 @@
       cm.dispatch({ selection: { anchor: doc().indexOf("First line") } });
       await wait(150);
       ok(lineText().join("|").includes("// model note") && faded().includes("// model note"), `comments hidden: the cursor's line shows its comment, faded: ${JSON.stringify(faded())}`);
+      // The find bar's current match shows the comment it's in, with and without Find bar options.
+      {
+        const bar = leaf.view.editMode.search;
+        const savedBarOptions = plugin().settings.findBarOptions;
+        try {
+          for (const barOptions of [true, false]) {
+            plugin().settings.findBarOptions = barOptions;
+            cm.dispatch({ selection: { anchor: doc().length } });
+            app.workspace.setActiveLeaf(leaf, { focus: true });
+            app.commands.executeCommandById("editor:open-search");
+            await wait(200);
+            const find = async (q) => { bar.searchInputEl.value = q; bar.searchInputEl.dispatchEvent(new Event("input", { bubbles: true })); await wait(200); };
+            await find("model line");
+            ok(lineText().join("|").includes("// whole model line") && !lineText().join("|").includes("model note"), `comments hidden, find${barOptions ? " (options on)" : ""}: a match in a hidden comment line shows it: ${lineText().join("|")}`);
+            await find("model note");
+            ok(lineText().join("|").includes("// model note") && !lineText().join("|").includes("whole model line"), `comments hidden, find${barOptions ? " (options on)" : ""}: a match in a comment after text shows it, the other hides again: ${lineText().join("|")}`);
+            await find("Second");
+            ok(!lineText().join("|").includes("model"), `comments hidden, find${barOptions ? " (options on)" : ""}: a match outside comments shows none: ${lineText().join("|")}`);
+            await find("model line");
+            bar.searchInputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+            await wait(250);
+            if (bar.searchContainerEl.isConnected) { bar.hide(); await wait(200); }
+            // Closing the bar puts the cursor on the match, so the comment stays; moving off it hides it.
+            ok(lineText().join("|").includes("// whole model line"), `comments hidden, find${barOptions ? " (options on)" : ""}: closing the bar leaves the cursor's comment shown: ${lineText().join("|")}`);
+            cm.dispatch({ selection: { anchor: doc().length } });
+            await wait(150);
+            ok(!lineText().join("|").includes("model"), `comments hidden, find${barOptions ? " (options on)" : ""}: after closing, moving off hides it again: ${lineText().join("|")}`);
+          }
+        } finally {
+          plugin().settings.findBarOptions = savedBarOptions;
+          if (bar.searchContainerEl.isConnected) bar.hide();
+        }
+      }
       // Status bar.
       cm.dispatch({ selection: { anchor: doc().length } });
       await wait(400);
@@ -2813,6 +2846,61 @@
     } finally {
       Object.assign(plugin().settings.cursorMargin, savedM);
       cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
+    }
+  }
+
+  if (want("pasteimg")) {
+    const plugin = () => app.plugins.plugins.arvnfig;
+    const saved = cm.state.doc.toString();
+    const wasOn = plugin().settings.pasteImages.enabled;
+    const before = new Set(app.vault.getFiles().map((x) => x.path));
+    const made = () => app.vault.getFiles().filter((x) => !before.has(x.path));
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const uri = `data:image/png;base64,${PNG}`;
+    const put = (text, at = text.length) => cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, selection: { anchor: at } });
+    const paste = async (types) => {
+      const data = new DataTransfer();
+      for (const [type, value] of Object.entries(types)) data.setData(type, value);
+      cm.contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      await wait(400);
+      return cm.state.doc.toString();
+    };
+    try {
+      plugin().settings.pasteImages.enabled = true;
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      put("Start ");
+      let got = await paste({ "text/html": `<p>Hello <b>bold</b></p><p><img alt="image" src="${uri}" width="10"></p><p>After</p>`, "text/plain": "Hello bold After" });
+      let files = made();
+      ok(files.length === 1 && /^Pasted image \d{14}.*\.png$/.test(files[0].name), `pasteimg: HTML: one file saved: ${files.map((x) => x.path)}`);
+      ok(!got.includes("base64") && !got.includes("arvnfig.invalid") && got.includes(`![[${files[0]?.name}]]`) && got.includes("**bold**") && got.includes("After"), `pasteimg: HTML: embed and text: ${JSON.stringify(got.slice(0, 200))}`);
+      const bytes = files[0] ? new Uint8Array(await app.vault.readBinary(files[0])) : [];
+      ok(btoa(String.fromCharCode(...bytes)) === PNG, "pasteimg: the file is the image");
+      app.commands.executeCommandById("editor:undo");
+      cm.focus();
+      put("A  B", 2);
+      got = await paste({ "text/plain": uri });
+      ok(/^A !\[\[Pasted image [^\]]+\.png\]\] B$/.test(got), `pasteimg: plain text, at the cursor: ${JSON.stringify(got.slice(0, 120))}`);
+      put("");
+      got = await paste({ "text/plain": `![](${uri})\n![](${uri})` });
+      const names = [...got.matchAll(/!\[\[([^\]]+)\]\]/g)].map((m) => m[1]);
+      ok(names.length === 2 && names[0] !== names[1], `pasteimg: two images, two files: ${names}`);
+      const n = made().length;
+      put("```\n\n```", 4);
+      got = await paste({ "text/plain": uri });
+      ok(got.includes("base64") && made().length === n, "pasteimg: in a code block it stays text");
+      put("");
+      got = await paste({ "text/plain": "just words" });
+      ok(got === "just words" && made().length === n, `pasteimg: ordinary paste is as before: ${JSON.stringify(got)}`);
+      plugin().settings.pasteImages.enabled = false;
+      put("");
+      got = await paste({ "text/html": `<img src="${uri}">`, "text/plain": "" });
+      ok(got.includes("base64") && made().length === n, `pasteimg: off: Obsidian pastes the text: ${JSON.stringify(got.slice(0, 60))}`);
+    } catch (e) {
+      ok(false, `pasteimg: ERROR ${e.message}`);
+    } finally {
+      plugin().settings.pasteImages.enabled = wasOn;
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: saved }, selection: { anchor: 0 } });
+      for (const x of made()) if (/^Pasted image /.test(x.name)) await app.vault.delete(x);
     }
   }
 

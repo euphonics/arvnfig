@@ -33,6 +33,7 @@ import { cleanMarker } from "./features/comments/text";
 import { registerNotePane } from "./features/notePane";
 import { registerFindInFolder } from "./features/findInFolder";
 import { DEFAULT_CURSOR_MARGIN, registerCursorMargin, type CursorMarginSettings } from "./features/cursorMargin";
+import { DEFAULT_PASTE_IMAGES, registerPasteImages, type PasteImagesSettings } from "./features/pasteImages";
 import type { FindOptions } from "./features/findText";
 
 /** Next mention is paused (user, 2026-12-07): threads do what it can't. Its code stays; true brings back its commands and settings. */
@@ -76,6 +77,8 @@ interface ArvnfigSettings {
   comments: CommentSettings;
   /** Keep the cursor clear of the bottom edge and the status bar. */
   cursorMargin: CursorMarginSettings;
+  /** Images pasted as encoded text become image files. */
+  pasteImages: PasteImagesSettings;
   /** Add options to Obsidian's find bar. */
   findBarOptions: boolean;
   /** Opening the find bar with several lines selected finds in them. */
@@ -108,6 +111,7 @@ const DEFAULT_SETTINGS: ArvnfigSettings = {
   projects: DEFAULT_PROJECTS,
   comments: DEFAULT_COMMENTS,
   cursorMargin: DEFAULT_CURSOR_MARGIN,
+  pasteImages: DEFAULT_PASTE_IMAGES,
   findBarOptions: true,
   findInSelectionAuto: true,
   findOptions: DEFAULT_FIND_OPTIONS,
@@ -164,6 +168,7 @@ export default class ArvnfigPlugin extends Plugin {
     void this.leftOffFromBrass();
     registerFindInFolder(this);
     registerCursorMargin(this, () => this.settings.cursorMargin);
+    registerPasteImages(this, () => this.settings.pasteImages);
     registerCloseTabs(this);
     registerSyncPanes(this);
     registerPushText(this, () => this.settings.lockedHeadings, () => this.settings.updatePushedLinks);
@@ -254,6 +259,7 @@ export default class ArvnfigPlugin extends Plugin {
       threads: { ...DEFAULT_THREADS, ...(data.threads ?? {}) },
       leftOff: { ...DEFAULT_LEFT_OFF, ...(data.leftOff ?? {}) },
       cursorMargin: { ...DEFAULT_CURSOR_MARGIN, ...(data.cursorMargin ?? {}) },
+      pasteImages: { ...DEFAULT_PASTE_IMAGES, ...(data.pasteImages ?? {}) },
       comments: { ...DEFAULT_COMMENTS, ...(data.comments ?? {}), marker: cleanMarker(data.comments?.marker), property: (data.comments?.property ?? "").trim() || DEFAULT_COMMENTS.property },
       joinLines: { ...DEFAULT_JOIN, ...(data.joinLines ?? {}) },
       wraps: cleanWrappers(data.wraps),
@@ -284,6 +290,7 @@ const FEATURES: { name: string; desc: string; setting?: string; hotkeys?: string
   { name: "Line comments", desc: "Text after // (or a marker you choose) is faded, or hidden in notes that turn comments off, so notes (yours or an AI's) stay out of the way.", setting: "Line comments", hotkeys: "comments" },
   { name: "Arvnfig pane", desc: "A sidebar pane with the current note's own switches: show comments, heading aliases, and its project.", hotkeys: "Arvnfig pane" },
   { name: "Keep the cursor clear of the bottom", desc: "While you type, the line you're on stays a few lines above the bottom edge and the status bar.", setting: "Keep the cursor clear of the bottom" },
+  { name: "Paste encoded images as pictures", desc: "An image that an app like Microsoft Teams copies as encoded text is saved and embedded like any pasted image.", setting: "Paste encoded images as pictures" },
   { name: "Close tabs to the right / left", desc: "Close the tabs beside the current one, in its pane only.", hotkeys: "Arvnfig: Close tabs" },
   { name: "Sync pane position", desc: "Other panes showing the same note jump to where the current pane is.", hotkeys: "Arvnfig: Sync pane" },
   { name: "Push to the bottom", desc: "Move the selection to the end of this note or another note.", setting: "Update links when you push a heading to another note", hotkeys: "Arvnfig: Push" },
@@ -479,6 +486,7 @@ class ArvnfigSettingTab extends PluginSettingTab {
     this.leftOffSettings(containerEl, save);
     this.commentSettings(containerEl, save);
     this.cursorMarginSettings(containerEl, save);
+    this.pasteImagesSettings(containerEl, save);
     this.projectSettings(containerEl, save);
     this.copyTextSettings(containerEl, save);
     this.sortSections(index);
@@ -496,6 +504,15 @@ class ArvnfigSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Lines to keep below the cursor")
       .addSlider((sl) => sl.setLimits(0, 10, 1).setValue(m.lines).setDynamicTooltip().onChange(async (v) => { m.lines = v; await save(); }));
+  }
+
+  private pasteImagesSettings(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const p = this.plugin.settings.pasteImages;
+    new Setting(containerEl).setName("Paste encoded images as pictures").setHeading();
+    new Setting(containerEl)
+      .setName("Save encoded images as files")
+      .setDesc("Some apps, like Microsoft Teams, copy an image as a long run of text (data:image/png;base64,…). On: pasting it saves the image in your attachment folder and embeds it. Not in code or the properties.")
+      .addToggle((t) => t.setValue(p.enabled).onChange(async (v) => { p.enabled = v; await save(); }));
   }
 
   private commentSettings(containerEl: HTMLElement, save: () => Promise<void>): void {

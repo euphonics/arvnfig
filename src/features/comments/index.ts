@@ -12,6 +12,7 @@ import { Annotation, EditorState, StateEffect, StateField, Transaction, type Ext
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { MarkdownView, Modal, Notice, type App, type Plugin, type TFile } from "obsidian";
 import { inCodeOrFrontmatter, noteEdit } from "../regions";
+import { findMatchField, registerFindMatch, setFindMatch } from "./findMatch";
 import { DEFAULT_COMMENT_MARKER, DEFAULT_COMMENT_PROPERTY, lineComment, propertyFlag, readShowProperty, stripComments } from "./text";
 
 export type CommentGuard = "ask" | "block" | "allow";
@@ -235,7 +236,7 @@ export function commentsExtension(settings: () => CommentSettings, onUpdate: (vi
   const decorations = StateField.define<DecorationSet>({
     create: build,
     update(value, tr) {
-      if (!tr.docChanged && !tr.selection && !tr.effects.some((e) => e.is(commentsChanged))) return value;
+      if (!tr.docChanged && !tr.selection && !tr.effects.some((e) => e.is(commentsChanged) || e.is(setFindMatch))) return value;
       if (value.size === 0 && tr.state.field(field).list.length === 0) return value;
       return build(tr.state);
     },
@@ -254,9 +255,11 @@ export function isHiddenData(data: CommentData, s: CommentSettings): boolean {
   return s.enabled && !(data.flag ?? s.showByDefault);
 }
 
-/** The cursor, or either end of a selection, is on the comment's line. */
+/** The cursor, either end of a selection, or the find bar's current match is on the comment's line. */
 function revealed(state: EditorState, c: CommentRange): boolean {
   const start = state.doc.lineAt(c.at).from;
+  const match = state.field(findMatchField, false);
+  if (match && match.from <= c.to && match.to >= start) return true;
   return state.selection.ranges.some((r) => (r.head >= start && r.head <= c.to) || (r.anchor >= start && r.anchor <= c.to));
 }
 
@@ -479,6 +482,7 @@ export function registerComments(plugin: Plugin, settings: () => CommentSettings
     if (view === activeCm()) scheduleStatus();
   }, guard);
   plugin.registerEditorExtension(built.extension);
+  registerFindMatch(plugin);
   // Views are added as they update; dropped when their editor goes away.
   plugin.registerEvent(app.workspace.on("layout-change", () => { for (const v of views) if (!v.dom.isConnected) views.delete(v); scheduleStatus(); }));
   plugin.registerEvent(app.workspace.on("active-leaf-change", scheduleStatus));
